@@ -1,0 +1,19 @@
+# Dependencias de GRACI (versiones fijas y compatibles con Python 3.13)
+#
+# Usadas activamente en la Fase 1 (interfaz grafica, seguridad bcrypt y pruebas):
+PyQt6==6.12.2
+PyQt6-Charts==6.12.1
+QtAwesome==1.4.2
+bcrypt==4.3.0
+pillow==10.4.0
+PyInstaller==6.22.3
+pytest==9.2.0
+pytest-qt==4.5.0
+
+# Declaradas para fases posteriores (conexion PostgreSQL, IA y PDF):
+psycopg[binary]==3.3.11
+scikit-learn==1.8.0
+pandas==3.0.2
+joblib==1.5.3
+reportlab==4.4.1
+python-dotenv==1.2.2
