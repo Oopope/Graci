@@ -27,6 +27,22 @@ class RepositorioAutenticacionBase(ABC):
         """Devuelve usuarios ficticios de demostración sin exponer contraseñas."""
 
     @abstractmethod
+    def hay_usuarios(self) -> tuple[bool, str | None]:
+        """Indica si existe al menos un usuario registrado y posible error de conexión."""
+
+    @abstractmethod
+    def crear_primer_coordinador(
+        self,
+        cedula: str,
+        nombre: str,
+        correo: str,
+        especialidad: str,
+        clave: str,
+        confirmar_clave: str,
+    ) -> tuple[Usuario | None, str | None, str | None]:
+        """Crea el primer Coordinador cuando no hay usuarios y retorna su código único."""
+
+    @abstractmethod
     def registrar_solicitud(
         self,
         cedula: str,

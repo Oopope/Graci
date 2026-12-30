@@ -1,5 +1,6 @@
 """Resolución de rutas de recursos y directorios de datos del usuario."""
 
+import os
 from pathlib import Path
 import sys
 
@@ -22,12 +23,16 @@ def ruta_recurso(*partes: str) -> Path:
 
 
 def ruta_datos_usuario(*partes: str) -> Path:
-    """Retorna una ruta escribible fuera de la carpeta del programa."""
-    base = QStandardPaths.writableLocation(
-        QStandardPaths.StandardLocation.AppLocalDataLocation
-    )
-    carpeta = Path(base) if base else Path.home() / "AppData" / "Local" / "GRACI"
-    if carpeta.name.lower() != "graci":
-        carpeta = carpeta / "GRACI"
+    """Retorna una ruta escribible en %LOCALAPPDATA%\\GRACI (fuera de la carpeta del programa)."""
+    local_app_data = os.getenv("LOCALAPPDATA")
+    if local_app_data:
+        carpeta = Path(local_app_data) / "GRACI"
+    else:
+        base = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppLocalDataLocation
+        )
+        carpeta = Path(base) if base else Path.home() / "AppData" / "Local" / "GRACI"
+        if carpeta.name.lower() != "graci":
+            carpeta = carpeta / "GRACI"
     carpeta.mkdir(parents=True, exist_ok=True)
     return carpeta.joinpath(*partes) if partes else carpeta

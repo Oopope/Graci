@@ -229,6 +229,15 @@ class TablaBase(QWidget):
             return None
         return seleccion[0].data(ROL_DATO_CRUDO)
 
+    def registros_visibles(self) -> list[dict[str, Any]]:
+        """Retorna las filas visibles respetando búsqueda, filtros y orden actual."""
+        filas: list[dict[str, Any]] = []
+        for fila in range(self._proxy.rowCount()):
+            dato = self._proxy.index(fila, 0).data(ROL_DATO_CRUDO)
+            if isinstance(dato, dict):
+                filas.append(dato)
+        return filas
+
     @property
     def tabla(self) -> QTableView:
         return self._tabla

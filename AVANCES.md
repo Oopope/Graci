@@ -249,3 +249,70 @@
 - Archivos: `Database/schema_graci.sql`, `AVANCES.md` (sin tocar otros archivos de `Database/`).
 - Qué se probó: pendiente de ejecución; `psql` solicitó contraseña (`fe_sendauth: no password supplied`).
 - Siguiente paso: probar `schema_graci.sql` en `graci_prueba` y conectar repositorios PostgreSQL en Fase 2.
+
+---
+
+## 2026-12-29 — Conexión PostgreSQL para acceso y usuarios (`graci_app`)
+- Qué se hizo: se conectaron inicio de sesión, registro pendiente, recuperación offline, creación del primer Coordinador (mostrando su código único) y `Usuarios y permisos` a PostgreSQL (`datos/bd.py`, `datos/repositorios_postgres.py`) con consultas parametrizadas, `bcrypt` y plantilla en `%LOCALAPPDATA%\GRACI\.env` sin cuentas demo en la app; los demás módulos siguen en memoria.
+- Archivos: `datos/bd.py`, `datos/repositorios_postgres.py`, `datos/rutas.py`, `datos/repositorio_base.py`, `datos/repositorios_memoria.py`, `ui/vistas/login_vista.py`, `ui/vistas/usuarios_vista.py`, `ui/vistas/ventana_principal.py`, `main.py`, `tests/test_login_navegacion.py`, `AVANCES.md`.
+- Qué se probó: `python -m pytest -v` (`9 passed` en 12.79s) y creación de `%LOCALAPPDATA%\GRACI\.env`.
+- Siguiente paso: configurar `DB_PASSWORD` en `.env` y conectar los módulos restantes a PostgreSQL.
+
+---
+
+## 2026-12-29 — Conexión PostgreSQL de Datos escolares y ajustes de indicadores
+- Qué se hizo: se implementó `RepositorioEscolarPostgres` en `datos/repositorios_postgres.py` (estudiantes, docentes, secciones y matrículas) conectado en `main.py` y `VentanaPrincipal`; el indicador superior ahora distingue `Conectado a PostgreSQL` vs `Datos en memoria` por pantalla, se quitaron menciones a `Fase 1` y en `Reportes` se muestra `PDF y respaldo todavía no disponibles`.
+- Archivos: `datos/repositorios_postgres.py`, `main.py`, `ui/vistas/ventana_principal.py`, `ui/vistas/datos_escolares_vista.py`, `ui/vistas/reportes_vista.py`, `ui/tema.qss`, `tests/test_modulos.py`, `AVANCES.md`.
+- Qué se probó: `python -m pytest -q` (`10 passed`).
+- Siguiente paso: conectar Panel, Asistencia, Comunicación, Incidencias y Reportes a PostgreSQL.
+
+---
+
+## 2026-12-29 — Conexión PostgreSQL de Incidencias y Panel real
+- Qué se hizo: se implementó `RepositorioIncidenciasPostgres` (categorías automáticas sin duplicar, incidencias e historial) conectado en `main.py`, `VentanaPrincipal` y `PanelVista` (sin incidencias de ejemplo); se ocultó `"Datos en memoria"` en las pantallas persistidas en BD (`Usuarios`, `Datos escolares`, `Incidencias`).
+- Archivos: `datos/repositorios_postgres.py`, `datos/repositorios_memoria.py`, `main.py`, `ui/vistas/ventana_principal.py`, `ui/vistas/incidencias_vista.py`, `tests/test_modulos.py`, `AVANCES.md`.
+- Qué se probó: `python -m pytest -q` (`10 passed`).
+- Siguiente paso: conectar Asistencia, Comunicación y métricas restantes del Panel a PostgreSQL.
+
+---
+
+## 2026-12-29 — Clasificador TF-IDF de incidencias (`ia/`)
+- Qué se hizo: se creó `ia/datos_incidencias.csv` (225 ejemplos sintéticos, 45 por categoría) y `ia/entrenar.py` (TF-IDF + comparación de Regresión Logística, SVM Lineal y Naive Bayes, guardando `ia/modelo_incidencias.joblib`); `ia/clasificador.py`, `IncidenciasVista`, `VentanaPrincipal` y `graci.spec` ahora cargan solo el modelo entrenado sin entrenar en la app ni inventar porcentajes.
+- Archivos: `ia/datos_incidencias.csv`, `ia/entrenar.py`, `ia/clasificador.py`, `ia/modelo_incidencias.joblib`, `ui/vistas/incidencias_vista.py`, `ui/vistas/ventana_principal.py`, `graci.spec`, `tests/test_modulos.py`, `AVANCES.md`.
+- Qué se probó: `python ia/entrenar.py` (mejor modelo: Regresión Logística, F1 macro `0.5545`, accuracy `0.5778`) y `python -m pytest -q` (`10 passed`, sin usar `graci_app`).
+- Siguiente paso: ampliar datos reales de incidencias y conectar Asistencia y Comunicación a PostgreSQL.
+
+
+---
+
+## 2026-12-29 — Reportes PDF (ReportLab) y respaldo/restauración PostgreSQL
+- Qué se hizo: se implementó `datos/reportes_pdf.py` (ReportLab con `assets/logo_transparente.png`, filtros y permisos por rol) y `datos/respaldo_pg.py` (`pg_dump` y `pg_restore` localizados en `PATH` o `PostgreSQL\*\bin`, contraseña vía `PGPASSWORD` en `env` y saneada en errores); se actualizó `ReportesVista` con exportación PDF real, respaldo y restauración con confirmación previa (solo Coordinador), y `RepositorioReportesMemoria` para consultar incidencias y matrícula desde los repositorios conectados.
+- Archivos: `datos/reportes_pdf.py`, `datos/respaldo_pg.py`, `datos/repositorios_memoria.py`, `ui/vistas/reportes_vista.py`, `ui/vistas/ventana_principal.py`, `ui/componentes/tabla_base.py`, `ui/componentes/delegado_estado.py`, `graci.spec`, `AVANCES.md`.
+- Qué se probó: `python -m py_compile` sobre los módulos creados y modificados; no se ejecutaron pruebas (`pytest`) ni se compiló el `.exe` por instrucción explícita.
+- Siguiente paso: actualizar las pruebas de reportes en `tests/test_modulos.py`, conectar Asistencia y Comunicación a PostgreSQL y compilar el `.exe`.
+
+
+---
+
+## 2026-12-29 — Conexión PostgreSQL de Asistencia, Comunicación, Panel y Reportes
+- Qué se hizo: se añadieron `RepositorioAsistenciaPostgres`, `RepositorioComunicacionPostgres` (horarios, actividades y avisos), `RepositorioPanelPostgres` y `RepositorioReportesPostgres` en `datos/repositorios_postgres.py` sin datos de ejemplo; se conectaron en `main.py` y `VentanaPrincipal` (ocultando `"Datos en memoria"` en todos los módulos conectados a BD), se quitaron series sintéticas en `PanelVista` y se actualizó el mensaje de guardado en `AsistenciaVista`.
+- Archivos: `datos/modelos.py`, `datos/repositorios_postgres.py`, `ui/vistas/panel_vista.py`, `ui/vistas/asistencia_vista.py`, `ui/vistas/ventana_principal.py`, `main.py`, `AVANCES.md`.
+- Qué se probó: `python -m py_compile` sobre los archivos modificados; no se ejecutó `pytest` ni se compiló el `.exe` por instrucción explícita.
+- Siguiente paso: ejecutar todas las pruebas al final, actualizar los casos de `tests/test_modulos.py` que esperaban reportes simulados y compilar el `.exe`.
+
+
+---
+
+## 2026-12-29 — Corrección de restricciones UTF-8 en `graci_app` y diagnóstico de errores BD
+- Qué se hizo: se detectó `psycopg.errors.CheckViolation` (`23514`) en `secciones_turno_check` (y en `horarios_dia_semana_check` e `incidencias_estado_seguimiento_check`) por codificación previa (`MaÃ±ana`, `MiÃ©rcoles`, `En revisiÃ³n`); se corrigieron las tres restricciones en `graci_app` sin borrar datos y se actualizó `datos/bd.py` (`mensaje_error_conexion`, `ruta_log_bd`) para mostrar "No hay conexión" solo en errores de conexión y registrar el resto sin contraseñas en `%LOCALAPPDATA%\GRACI\logs\graci_bd.log`.
+- Archivos: `datos/bd.py`, `AVANCES.md`.
+- Qué se probó: inserción de sección en `graci_app` con rollback (`OK`), clasificación de `OperationalError` vs `CheckViolation` con generación de `graci_bd.log` y `python -m py_compile datos/bd.py`; no se ejecutó `pytest` ni se compiló el `.exe`.
+- Siguiente paso: ejecutar todas las pruebas al final y compilar el `.exe`.
+
+
+---
+
+## 2026-12-29 — Pruebas completas en `graci_prueba` y compilación de `GRACI.exe`
+- Qué se hizo: se añadió `GRACI_DB_NAME` en `datos/bd.py` y `tests/conftest.py` (aislamiento obligatorio en `graci_prueba` y límite de tiempo por prueba), se actualizó `tests/test_modulos.py` para PDF real y se creó `tests/test_postgres_integracion.py` (acceso, usuarios, datos escolares con `Mañana`, asistencia, comunicación con `Miércoles`, incidencias con `En revisión`, clasificador, Panel, PDF y `pg_dump`/`pg_restore`).
+- Qué se probó: `python -m pytest -v` (`11 passed` en `24.02s`), compilación con `python -m PyInstaller --noconfirm --clean graci.spec` y apertura verificada de `dist/GRACI/GRACI.exe` (`TITLE=GRACI — Colegio Luisa Cáceres de Arismendi`) con `ia/modelo_incidencias.joblib` empaquetado.
+- No probado en esta corrida: recorrido interactivo completo dentro de la interfaz del `.exe` ya compilado (autenticación e invocación gráfica del modelo desde `GRACI.exe`), validado en código con `pytest`.

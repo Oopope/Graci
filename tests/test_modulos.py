@@ -4,7 +4,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
 from datos.repositorios_memoria import AlmacenMemoria, RepositorioAutenticacionMemoria
-from ia.clasificador import ClasificadorIncidenciasSimulado
+from ia.clasificador import ClasificadorIncidenciasModelo
 from ui.vistas.ventana_principal import VentanaPrincipal
 
 
@@ -93,12 +93,12 @@ def test_asistencia_y_comunicacion(qtbot) -> None:
     assert QApplication.clipboard().text() == texto
 
 
-def test_clasificador_incidencias_y_reportes_por_rol(qtbot) -> None:
-    clasificador = ClasificadorIncidenciasSimulado()
+def test_clasificador_incidencias_y_reportes_por_rol(qtbot, tmp_path, monkeypatch) -> None:
+    clasificador = ClasificadorIncidenciasModelo()
+    assert clasificador.esta_disponible
     sug = clasificador.sugerir("El bombillo del aula no enciende", "Aula 2-A")
     assert sug.categoria == "Electricidad"
-    assert sug.etiqueta_origen == "Sugerencia de ejemplo"
-    assert sug.confianza_porcentaje >= 70
+    assert sug.disponible
 
     almacen = AlmacenMemoria()
     win_coord = _abrir_ventana_como(qtbot, almacen, "coordinador@luisacaceres.edu.ve", "DemoCoord2026!")
@@ -109,8 +109,9 @@ def test_clasificador_incidencias_y_reportes_por_rol(qtbot) -> None:
     inc_v._input_descripcion.setPlainText("El lavamanos del baño gotea sin parar")
     inc_v._input_ubicacion.setText("Baños de Primaria")
     inc_v._sugerir_categoria()
-    assert "Sugerencia de ejemplo" in inc_v._lbl_rotulo_sugerencia.text()
     assert "Agua y plomería" in inc_v._lbl_rotulo_sugerencia.text()
+    if sug.confianza_porcentaje is None:
+        assert "%" not in inc_v._lbl_rotulo_sugerencia.text()
     inc_v._confirmar_sugerencia()
     assert inc_v._combo_categoria.currentText() == "Agua y plomería"
 
@@ -119,18 +120,25 @@ def test_clasificador_incidencias_y_reportes_por_rol(qtbot) -> None:
     assert inc_v._tabla_incidencias.proxy.rowCount() == 6
     assert inc_v._tabla_historial.proxy.rowCount() == hist_inicial + 1
 
-    # Reportes y respaldo simulado para Coordinador
+    # Reportes (PDF real y acciones de respaldo) para Coordinador
     win_coord.navegar_a("reportes")
     rep_coord = win_coord.obtener_vista("reportes")
     assert rep_coord is not None
     assert rep_coord._combo_tipo.count() == 3
-    rep_coord._crear_respaldo_simulado()
+    assert hasattr(rep_coord, "_btn_respaldo")
+    assert hasattr(rep_coord, "_btn_restaurar")
     assert rep_coord._tabla_respaldos is not None
-    assert rep_coord._tabla_respaldos.proxy.rowCount() == 1
-    rep_coord._exportar_pdf_simulado()
-    assert "simulada" in rep_coord._lbl_resultado_sim.text().lower()
 
-    # Docente solo exporta asistencia de sus secciones y no tiene respaldo
+    pdf_destino = tmp_path / "reporte_asistencia.pdf"
+    monkeypatch.setattr(
+        "ui.vistas.reportes_vista.QFileDialog.getSaveFileName",
+        lambda *args, **kwargs: (str(pdf_destino), "Documentos PDF (*.pdf)"),
+    )
+    rep_coord._exportar_pdf()
+    assert pdf_destino.is_file()
+    assert pdf_destino.read_bytes().startswith(b"%PDF-")
+
+    # Docente solo consulta asistencia de sus secciones y no tiene respaldo
     win_doc = _abrir_ventana_como(qtbot, almacen, "docente@luisacaceres.edu.ve", "DemoDocente2026!")
     win_doc.navegar_a("reportes")
     rep_doc = win_doc.obtener_vista("reportes")
@@ -138,3 +146,57 @@ def test_clasificador_incidencias_y_reportes_por_rol(qtbot) -> None:
     assert rep_doc._combo_tipo.count() == 1
     assert rep_doc._combo_tipo.currentText() == "Asistencia"
     assert rep_doc._tabla_respaldos is None
+    assert not hasattr(rep_doc, "_btn_respaldo")
+
+
+def test_indicador_origen_por_modulo_y_escolar_postgres(monkeypatch, tmp_path, qtbot) -> None:
+    from datos.repositorios_postgres import (
+        RepositorioEscolarPostgres,
+        RepositorioIncidenciasPostgres,
+        RepositorioUsuariosPostgres,
+    )
+
+    monkeypatch.setenv("DB_HOST", "127.0.0.1")
+    monkeypatch.setenv("DB_PORT", "59999")
+    monkeypatch.setenv("DB_PASSWORD", "x")
+    monkeypatch.setenv("GRACI_DB_TIMEOUT", "1")
+    env_vacio = tmp_path / "vacio.env"
+    env_vacio.write_text("", encoding="utf-8")
+    monkeypatch.setattr("datos.bd.ruta_archivo_env", lambda: env_vacio)
+
+    almacen = AlmacenMemoria()
+    coord = almacen.usuarios[0]
+    repo_esc_pg = RepositorioEscolarPostgres()
+    repo_inc_pg = RepositorioIncidenciasPostgres()
+    assert repo_esc_pg.listar_estudiantes(coord) == []
+    assert repo_esc_pg.ultimo_error is not None and "PostgreSQL" in repo_esc_pg.ultimo_error
+    assert repo_inc_pg.listar_incidencias() == []
+    assert repo_inc_pg.ultimo_error is not None and "PostgreSQL" in repo_inc_pg.ultimo_error
+
+    # Evitar múltiples esperas de socket TCP en la creación y navegación de VentanaPrincipal
+    import psycopg
+
+    def _fallo_rapido():
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr("datos.repositorios_postgres.conectar_postgres", _fallo_rapido)
+
+    win = VentanaPrincipal(
+        coord,
+        almacen=almacen,
+        repositorio_usuarios=RepositorioUsuariosPostgres(),
+        repositorio_escolar=repo_esc_pg,
+        repositorio_incidencias=repo_inc_pg,
+    )
+    qtbot.addWidget(win)
+    assert not win._insignia_origen.isHidden()
+    panel = win.obtener_vista("panel")
+    assert panel is not None
+    assert panel._tabla_incidencias.proxy.rowCount() == 0
+
+    win.navegar_a("datos_escolares")
+    assert win._insignia_origen.isHidden()
+    win.navegar_a("incidencias")
+    assert win._insignia_origen.isHidden()
+    win.navegar_a("asistencia")
+    assert not win._insignia_origen.isHidden()

@@ -127,29 +127,17 @@ class _TarjetaGraficoSuave(QFrame):
         presentes: int,
         total: int,
         serie_5d: list[tuple[str, int]],
+        serie_15d: list[tuple[str, int]] | None = None,
+        serie_mes: list[tuple[str, int]] | None = None,
     ) -> None:
         """Actualiza el encabezado y las series por rango temporal."""
         self._lbl_cifra.setText(f"{porcentaje}% de asistencia")
         self._lbl_detalle.setText(f"{presentes} presentes de {total} estudiantes activos")
 
-        base = max(4, total)
-        serie_15d = [
-            ("S1", max(1, base - 3)),
-            ("S2", max(1, base - 1)),
-            ("S3", max(1, base - 2)),
-            ("S4", base),
-            ("Hoy", presentes),
-        ]
-        serie_mes = [
-            ("Sem 1", max(1, base - 2)),
-            ("Sem 2", max(1, base - 1)),
-            ("Sem 3", base),
-            ("Sem 4", max(1, presentes)),
-        ]
         self._series_por_rango = {
             "5D": serie_5d,
-            "15D": serie_15d,
-            "Mes": serie_mes,
+            "15D": serie_15d if serie_15d else [("Hoy", presentes)],
+            "Mes": serie_mes if serie_mes else [("Hoy", presentes)],
         }
         self._dibujar_serie()
 
@@ -386,11 +374,15 @@ class PanelVista(QWidget):
         resumen = self._repositorio.obtener_resumen(self._usuario)
 
         serie_5d = [(item.dia, item.presentes) for item in resumen.serie_semanal]
+        serie_15d = [(item.dia, item.presentes) for item in resumen.serie_15d]
+        serie_mes = [(item.dia, item.presentes) for item in resumen.serie_mes]
         self._tarjeta_grafico.actualizar(
             porcentaje=resumen.asistencia_hoy_porcentaje,
             presentes=resumen.presentes_hoy,
             total=resumen.total_estudiantes_activos,
             serie_5d=serie_5d,
+            serie_15d=serie_15d or None,
+            serie_mes=serie_mes or None,
         )
 
         alcance = "en tus secciones" if self._usuario.permisos.solo_sus_secciones else "activos"

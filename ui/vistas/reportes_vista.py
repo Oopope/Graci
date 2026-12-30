@@ -1,26 +1,39 @@
-"""Pantalla 9: Reportes y respaldo (simulados en Fase 1)."""
+"""Pantalla 9: Reportes PDF (ReportLab) y respaldo/restauración PostgreSQL."""
+
+from datetime import datetime
+from pathlib import Path
 
 import qtawesome as qta
-from PyQt6.QtCore import QDate, Qt
+from PyQt6.QtCore import QDate, QStandardPaths, Qt
 from PyQt6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDateEdit,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from datos.modelos import ESTADOS_ASISTENCIA, ESTADOS_INCIDENCIA, Usuario
+from datos.reportes_pdf import generar_pdf_reporte
 from datos.repositorio_base import RepositorioReportesBase
+from datos.respaldo_pg import (
+    carpeta_respaldos,
+    ejecutar_respaldo_pg,
+    ejecutar_restauracion_pg,
+    nombre_archivo_respaldo_sugerido,
+)
 from ui.componentes.notificacion import mostrar_toast
 from ui.componentes.tabla_base import TablaBase
 
 
 class ReportesVista(QWidget):
-    """Vista previa de reportes filtrables y respaldo simulado según permisos."""
+    """Vista de reportes filtrables con exportación PDF y respaldo PostgreSQL."""
 
     def __init__(
         self,
@@ -33,6 +46,8 @@ class ReportesVista(QWidget):
         self._repositorio = repositorio
         self._permisos = usuario.permisos
         self._tabla_preview: TablaBase | None = None
+        self._columnas_actuales: list[tuple[str, str]] = []
+        self._historial_respaldos: list[dict[str, object]] = []
 
         self._construir_ui()
         self.refrescar()
@@ -42,28 +57,26 @@ class ReportesVista(QWidget):
         raiz.setContentsMargins(22, 20, 22, 20)
         raiz.setSpacing(12)
 
-        # Aviso permanente de simulación y alcance por rol
         banner = QFrame(self)
         banner.setObjectName("bannerEstado")
-        banner.setProperty("estado", "alerta")
+        banner.setProperty("estado", "info")
         layout_banner = QHBoxLayout(banner)
         layout_banner.setContentsMargins(12, 8, 12, 8)
         layout_banner.setSpacing(8)
-        icono_alerta = QLabel(banner)
-        icono_alerta.setPixmap(qta.icon("fa5s.flask", color="#B45309").pixmap(16, 16))
-        texto_alerta = QLabel(
-            f"Simulación de Fase 1: la exportación a PDF y los respaldos están simulados. "
+        icono_info = QLabel(banner)
+        icono_info.setPixmap(qta.icon("fa5s.info-circle", color="#0E7888").pixmap(16, 16))
+        texto_info = QLabel(
+            f"Exportación PDF (ReportLab) y respaldo PostgreSQL activos. "
             f"{self._permisos.descripcion_reportes}",
             banner,
         )
-        texto_alerta.setObjectName("textoBanner")
-        texto_alerta.setProperty("estado", "alerta")
-        texto_alerta.setWordWrap(True)
-        layout_banner.addWidget(icono_alerta)
-        layout_banner.addWidget(texto_alerta, 1)
+        texto_info.setObjectName("textoBanner")
+        texto_info.setProperty("estado", "info")
+        texto_info.setWordWrap(True)
+        layout_banner.addWidget(icono_info)
+        layout_banner.addWidget(texto_info, 1)
         raiz.addWidget(banner)
 
-        # Barra de filtros y acciones
         barra = QFrame(self)
         barra.setObjectName("tarjetaContenido")
         layout_barra = QHBoxLayout(barra)
@@ -84,7 +97,7 @@ class ReportesVista(QWidget):
         lbl_sec.setObjectName("etiquetaCampo")
         self._combo_seccion = QComboBox(barra)
         self._combo_seccion.setObjectName("filtroPildora")
-        self._combo_seccion.setMinimumWidth(160)
+        self._combo_seccion.setMinimumWidth(150)
         self._combo_seccion.currentIndexChanged.connect(self._cargar_datos_preview)
 
         lbl_desde = QLabel("Desde:", barra)
@@ -103,11 +116,11 @@ class ReportesVista(QWidget):
         self._date_hasta.setDate(QDate.currentDate())
         self._date_hasta.dateChanged.connect(self._cargar_datos_preview)
 
-        self._btn_pdf = QPushButton("  Exportar PDF (simulado)", barra)
+        self._btn_pdf = QPushButton("  Exportar PDF", barra)
         self._btn_pdf.setProperty("tipo", "primario")
         self._btn_pdf.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_pdf.setIcon(qta.icon("fa5s.file-pdf", color="#FFFFFF"))
-        self._btn_pdf.clicked.connect(self._exportar_pdf_simulado)
+        self._btn_pdf.clicked.connect(self._exportar_pdf)
 
         layout_barra.addWidget(lbl_tipo)
         layout_barra.addWidget(self._combo_tipo)
@@ -121,16 +134,22 @@ class ReportesVista(QWidget):
         layout_barra.addWidget(self._btn_pdf)
 
         if self._permisos.crear_respaldo:
-            self._btn_respaldo = QPushButton("  Crear respaldo (simulado)", barra)
+            self._btn_respaldo = QPushButton("  Crear respaldo", barra)
             self._btn_respaldo.setProperty("tipo", "secundario")
             self._btn_respaldo.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._btn_respaldo.setIcon(qta.icon("fa5s.database", color="#14213D"))
-            self._btn_respaldo.clicked.connect(self._crear_respaldo_simulado)
+            self._btn_respaldo.setIcon(qta.icon("fa5s.database", color="#103058"))
+            self._btn_respaldo.clicked.connect(self._crear_respaldo)
             layout_barra.addWidget(self._btn_respaldo)
+
+            self._btn_restaurar = QPushButton("  Restaurar", barra)
+            self._btn_restaurar.setProperty("tipo", "secundario")
+            self._btn_restaurar.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._btn_restaurar.setIcon(qta.icon("fa5s.undo", color="#103058"))
+            self._btn_restaurar.clicked.connect(self._restaurar_respaldo)
+            layout_barra.addWidget(self._btn_restaurar)
 
         raiz.addWidget(barra)
 
-        # Contenedor principal dividido si es Coordinador (preview + bitácora respaldos simulados)
         cuerpo = QHBoxLayout()
         cuerpo.setSpacing(14)
 
@@ -161,19 +180,19 @@ class ReportesVista(QWidget):
             layout_resp.setContentsMargins(14, 14, 14, 14)
             layout_resp.setSpacing(10)
 
-            lbl_resp = QLabel("Respaldos simulados (Coordinador)", panel_resp)
+            lbl_resp = QLabel("Historial de respaldos", panel_resp)
             lbl_resp.setObjectName("tituloSeccion")
             layout_resp.addWidget(lbl_resp)
 
             self._tabla_respaldos = TablaBase(
                 columnas=[
                     ("fecha_hora", "Fecha"),
-                    ("archivo", "Archivo simulado"),
+                    ("archivo", "Archivo"),
                     ("estado", "Estado"),
                 ],
                 columnas_estado={"estado"},
                 placeholder_busqueda="Buscar respaldo...",
-                mensaje_vacio="Aún no se han ejecutado respaldos simulados en esta sesión.",
+                mensaje_vacio="No hay respaldos registrados todavía.",
                 mostrar_barra_filtros=False,
                 parent=panel_resp,
             )
@@ -186,7 +205,7 @@ class ReportesVista(QWidget):
         self._reconstruir_preview()
 
     def refrescar(self) -> None:
-        """Actualiza secciones disponibles y vuelve a cargar la vista previa."""
+        """Actualiza secciones disponibles, vista previa y lista de respaldos."""
         actual = self._combo_seccion.currentData()
         self._combo_seccion.blockSignals(True)
         self._combo_seccion.clear()
@@ -200,10 +219,34 @@ class ReportesVista(QWidget):
         self._combo_seccion.blockSignals(False)
 
         self._cargar_datos_preview()
-        if self._tabla_respaldos is not None:
-            self._tabla_respaldos.establecer_registros(
-                self._repositorio.listar_respaldos_simulados()
+        self._actualizar_tabla_respaldos()
+
+    def _actualizar_tabla_respaldos(self) -> None:
+        if self._tabla_respaldos is None:
+            return
+        registros: list[dict[str, object]] = list(self._historial_respaldos)
+        registrados = {str(r.get("archivo", "")) for r in registros}
+        carpeta = carpeta_respaldos()
+        if carpeta.exists():
+            archivos = sorted(
+                carpeta.glob("*.backup"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
             )
+            for archivo in archivos:
+                if archivo.name in registrados:
+                    continue
+                fecha_mod = datetime.fromtimestamp(archivo.stat().st_mtime).strftime(
+                    "%Y-%m-%d %H:%M:%S"
+                )
+                registros.append(
+                    {
+                        "fecha_hora": fecha_mod,
+                        "archivo": archivo.name,
+                        "estado": "Exitoso",
+                    }
+                )
+        self._tabla_respaldos.establecer_registros(registros)
 
     def _reconstruir_preview(self) -> None:
         if self._tabla_preview is not None:
@@ -243,6 +286,7 @@ class ReportesVista(QWidget):
             ]
             estados_filtro = ("Activa", "Retirada")
 
+        self._columnas_actuales = columnas
         self._tabla_preview = TablaBase(
             columnas=columnas,
             columnas_estado={"estado"},
@@ -290,41 +334,174 @@ class ReportesVista(QWidget):
         self._tabla_preview.establecer_registros(filas)
         self._lbl_titulo_preview.setText(f"Vista previa: {tipo} ({len(filas)} registros)")
 
-    def _exportar_pdf_simulado(self) -> None:
+    def _resumen_filtros_actuales(self, tipo: str) -> str:
+        partes: list[str] = []
+        if tipo != "Incidencias":
+            sec = self._combo_seccion.currentText().strip()
+            partes.append(f"Sección: {sec}")
+        if tipo != "Matrícula y estudiantes":
+            desde = self._date_desde.date().toString("yyyy-MM-dd")
+            hasta = self._date_hasta.date().toString("yyyy-MM-dd")
+            partes.append(f"Período: {desde} al {hasta}")
+        return " | ".join(partes)
+
+    def _exportar_pdf(self) -> None:
         if self._tabla_preview is None:
             return
-        total = self._tabla_preview.proxy.rowCount()
         tipo = self._combo_tipo.currentText()
-        if total == 0:
+        if self._permisos.solo_sus_secciones and tipo != "Asistencia":
             mostrar_toast(
                 self.window(),
-                "No hay filas en la vista previa para simular la exportación PDF.",
+                "Su rol solo permite exportar reportes de asistencia.",
+                nivel="error",
+            )
+            return
+
+        filas = self._tabla_preview.registros_visibles()
+        if not filas:
+            mostrar_toast(
+                self.window(),
+                "No hay filas visibles en la vista previa para exportar a PDF.",
                 nivel="alerta",
             )
             return
-        self._lbl_resultado_sim.setText(
-            f"Exportación PDF simulada: {total} registros de '{tipo}' listos para ReportLab en la fase de conexión."
+
+        documentos = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation
+        ) or str(Path.home())
+        slug = (
+            tipo.lower()
+            .replace(" ", "_")
+            .replace("í", "i")
+            .replace("á", "a")
         )
+        sugerido = str(
+            Path(documentos) / f"graci_{slug}_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf"
+        )
+        ruta, _ = QFileDialog.getSaveFileName(
+            self,
+            f"Guardar reporte de {tipo} en PDF",
+            sugerido,
+            "Documentos PDF (*.pdf)",
+        )
+        if not ruta:
+            return
+        if not ruta.lower().endswith(".pdf"):
+            ruta = f"{ruta}.pdf"
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            generado = generar_pdf_reporte(
+                ruta_destino=ruta,
+                tipo_reporte=tipo,
+                columnas=self._columnas_actuales,
+                filas=filas,
+                usuario=self._usuario,
+                filtros_texto=self._resumen_filtros_actuales(tipo),
+            )
+        except Exception as exc:
+            mostrar_toast(self.window(), f"Error al generar PDF: {exc}", nivel="error")
+            self._lbl_resultado_sim.setText(f"No se pudo generar el PDF: {exc}")
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._lbl_resultado_sim.setText(
+            f"PDF exportado ({len(filas)} registros): {generado}"
+        )
+        mostrar_toast(self.window(), "Reporte PDF generado correctamente.", nivel="exito")
+
+    def _crear_respaldo(self) -> None:
+        if not self._permisos.crear_respaldo:
+            mostrar_toast(self.window(), "Acción no permitida.", nivel="error")
+            return
+
+        carpeta = carpeta_respaldos()
+        carpeta.mkdir(parents=True, exist_ok=True)
+        sugerido = str(carpeta / nombre_archivo_respaldo_sugerido())
+        ruta, _ = QFileDialog.getSaveFileName(
+            self,
+            "Guardar respaldo de base de datos",
+            sugerido,
+            "Respaldo PostgreSQL (*.backup)",
+        )
+        if not ruta:
+            return
+        if not ruta.lower().endswith(".backup"):
+            ruta = f"{ruta}.backup"
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ok, mensaje = ejecutar_respaldo_pg(ruta)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._historial_respaldos.insert(
+            0,
+            {
+                "fecha_hora": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "archivo": Path(ruta).name,
+                "estado": "Exitoso" if ok else "Error",
+            },
+        )
+        self._actualizar_tabla_respaldos()
+        self._lbl_resultado_sim.setText(mensaje)
         mostrar_toast(
             self.window(),
-            f"Exportación PDF simulada ({total} registros de {tipo}).",
-            nivel="info",
+            mensaje,
+            nivel="exito" if ok else "error",
         )
 
-    def _crear_respaldo_simulado(self) -> None:
-        registro, error = self._repositorio.registrar_respaldo_simulado(self._usuario)
-        if error is not None or registro is None:
-            mostrar_toast(self.window(), error or "Acción no permitida.", nivel="error")
+    def _restaurar_respaldo(self) -> None:
+        if not self._permisos.crear_respaldo:
+            mostrar_toast(self.window(), "Acción no permitida.", nivel="error")
             return
-        if self._tabla_respaldos is not None:
-            self._tabla_respaldos.establecer_registros(
-                self._repositorio.listar_respaldos_simulados()
-            )
-        self._lbl_resultado_sim.setText(
-            f"Respaldo simulado generado en memoria: {registro['archivo']}"
+
+        carpeta = carpeta_respaldos()
+        carpeta.mkdir(parents=True, exist_ok=True)
+        ruta, _ = QFileDialog.getOpenFileName(
+            self,
+            "Seleccionar respaldo para restaurar",
+            str(carpeta),
+            "Respaldo PostgreSQL (*.backup)",
         )
+        if not ruta:
+            return
+
+        respuesta = QMessageBox.question(
+            self,
+            "Confirmar restauración",
+            (
+                f"Se restaurará la base de datos desde:\n{Path(ruta).name}\n\n"
+                "Esta acción reemplazará los datos actuales. ¿Desea continuar?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ok, mensaje = ejecutar_restauracion_pg(ruta)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self._historial_respaldos.insert(
+            0,
+            {
+                "fecha_hora": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "archivo": Path(ruta).name,
+                "estado": "Restaurado" if ok else "Error",
+            },
+        )
+        if ok:
+            self.refrescar()
+        else:
+            self._actualizar_tabla_respaldos()
+        self._lbl_resultado_sim.setText(mensaje)
         mostrar_toast(
             self.window(),
-            f"Respaldo simulado creado: {registro['archivo']}",
-            nivel="info",
+            mensaje,
+            nivel="exito" if ok else "error",
         )

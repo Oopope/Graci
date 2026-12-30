@@ -319,8 +319,8 @@ class AsistenciaVista(QWidget):
         self._recargar_historial()
         mostrar_toast(
             self.window(),
-            f"Asistencia guardada en memoria ({cantidad} registros para {fecha}).",
-            nivel="info",
+            f"Asistencia guardada ({cantidad} registros para {fecha}).",
+            nivel="exito",
         )
 
     def _recargar_historial(self) -> None:

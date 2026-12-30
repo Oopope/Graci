@@ -183,6 +183,52 @@ class RepositorioAutenticacionMemoria(RepositorioAutenticacionBase):
         """Retorna las cuentas de prueba visibles (sin exponer contraseñas)."""
         return [u for u in self._almacen.usuarios if u.id_usuario in (1, 2, 3, 4, 7)]
 
+    def hay_usuarios(self) -> tuple[bool, str | None]:
+        return len(self._almacen.usuarios) > 0, None
+
+    def crear_primer_coordinador(
+        self,
+        cedula: str,
+        nombre: str,
+        correo: str,
+        especialidad: str,
+        clave: str,
+        confirmar_clave: str,
+    ) -> tuple[Usuario | None, str | None, str | None]:
+        if self._almacen.usuarios:
+            return None, None, "Ya existe al menos un usuario registrado."
+        nombre_limpio = nombre.strip()
+        ced_limpia = cedula.strip().upper()
+        correo_limpio = correo.strip().lower()
+        if not nombre_limpio:
+            return None, None, "El nombre completo es obligatorio."
+        if not _PATRON_CEDULA.match(ced_limpia):
+            return None, None, "La cédula debe tener formato V-12345678 o E-12345678."
+        if not _PATRON_CORREO.match(correo_limpio):
+            return None, None, "Ingrese un correo electrónico válido."
+        err_clave = validar_fortaleza_clave(clave)
+        if err_clave:
+            return None, None, err_clave
+        if clave != confirmar_clave:
+            return None, None, "Las contraseñas no coinciden."
+
+        codigo = f"GRACI-{secrets.token_hex(2).upper()}-{secrets.token_hex(2).upper()}"
+        coord = Usuario(
+            id_usuario=self._almacen.siguiente_id_usuario(),
+            cedula=ced_limpia,
+            nombre=nombre_limpio,
+            correo=correo_limpio,
+            rol="Coordinador",
+            activo=True,
+            especialidad=especialidad.strip() or "Coordinación Académica",
+            estado_cuenta="Activo",
+            requiere_cambio_clave=False,
+        )
+        self._almacen.usuarios.append(coord)
+        self._almacen.hashes_clave[coord.id_usuario] = hashear_clave(clave)
+        self._almacen.hashes_codigos_coord = [hashear_clave(codigo)]
+        return coord, codigo, None
+
     def registrar_solicitud(
         self,
         cedula: str,
@@ -307,8 +353,13 @@ class RepositorioAutenticacionMemoria(RepositorioAutenticacionBase):
 class RepositorioPanelMemoria(RepositorioPanelBase):
     """Provee indicadores del Panel a partir del almacén en memoria."""
 
-    def __init__(self, almacen: AlmacenMemoria) -> None:
+    def __init__(
+        self,
+        almacen: AlmacenMemoria,
+        repo_incidencias: RepositorioIncidenciasBase | None = None,
+    ) -> None:
         self._almacen = almacen
+        self._repo_incidencias = repo_incidencias
 
     def obtener_resumen(self, usuario: Usuario) -> ResumenPanel:
         secciones_ids = {s.id_seccion for s in self._almacen.secciones_de_usuario(usuario)}
@@ -345,11 +396,18 @@ class RepositorioPanelMemoria(RepositorioPanelBase):
             base_porcentaje = total_activos
 
         porcentaje = round((presentes / base_porcentaje) * 100) if base_porcentaje else 0
-        pendientes = sum(
-            1
-            for inc in self._almacen.incidencias
-            if inc.estado_seguimiento in ("Abierta", "En revisión")
-        )
+        if self._repo_incidencias is not None:
+            pendientes = sum(
+                1
+                for inc in self._repo_incidencias.listar_incidencias()
+                if inc.get("estado_seguimiento") in ("Abierta", "En revisión")
+            )
+        else:
+            pendientes = sum(
+                1
+                for inc in self._almacen.incidencias
+                if inc.estado_seguimiento in ("Abierta", "En revisión")
+            )
         avisos_publicados = sum(
             1 for av in self._almacen.avisos if av.estado_compartir == "Publicado"
         )
@@ -365,6 +423,21 @@ class RepositorioPanelMemoria(RepositorioPanelBase):
         )
 
     def listar_incidencias_recientes(self, limite: int = 8) -> list[Incidencia]:
+        if self._repo_incidencias is not None:
+            filas = self._repo_incidencias.listar_incidencias()[:limite]
+            return [
+                Incidencia(
+                    id_incidencia=int(f["id_incidencia"]),
+                    id_usuario=0,
+                    reportado_por=str(f["reportado_por"]),
+                    descripcion=str(f["descripcion"]),
+                    ubicacion=str(f["ubicacion"]),
+                    categoria=str(f["categoria"]),
+                    fecha=str(f["fecha"]),
+                    estado_seguimiento=str(f["estado_seguimiento"]),
+                )
+                for f in filas
+            ]
         ordenadas = sorted(
             self._almacen.incidencias,
             key=lambda inc: (inc.fecha, inc.id_incidencia),
@@ -376,8 +449,13 @@ class RepositorioPanelMemoria(RepositorioPanelBase):
 class RepositorioUsuariosMemoria(RepositorioUsuariosBase):
     """Gestión de usuarios ficticios en memoria (solo Coordinador)."""
 
-    def __init__(self, almacen: AlmacenMemoria) -> None:
+    def __init__(
+        self,
+        almacen: AlmacenMemoria,
+        repo_incidencias: RepositorioIncidenciasBase | None = None,
+    ) -> None:
         self._almacen = almacen
+        self._repo_incidencias = repo_incidencias
 
     def listar_usuarios(self) -> list[Usuario]:
         return list(self._almacen.usuarios)
@@ -594,8 +672,13 @@ class RepositorioUsuariosMemoria(RepositorioUsuariosBase):
 class RepositorioEscolarMemoria(RepositorioEscolarBase):
     """Gestión en memoria de estudiantes, docentes, secciones y matrícula."""
 
-    def __init__(self, almacen: AlmacenMemoria) -> None:
+    def __init__(
+        self,
+        almacen: AlmacenMemoria,
+        repo_incidencias: RepositorioIncidenciasBase | None = None,
+    ) -> None:
         self._almacen = almacen
+        self._repo_incidencias = repo_incidencias
 
     def _secciones_visibles_obj(self, usuario: Usuario) -> list[Seccion]:
         if not usuario.permisos.solo_sus_secciones:
@@ -947,8 +1030,13 @@ class RepositorioEscolarMemoria(RepositorioEscolarBase):
 class RepositorioAsistenciaMemoria(RepositorioAsistenciaBase):
     """Gestión de planillas diarias e historial de asistencia en memoria."""
 
-    def __init__(self, almacen: AlmacenMemoria) -> None:
+    def __init__(
+        self,
+        almacen: AlmacenMemoria,
+        repo_incidencias: RepositorioIncidenciasBase | None = None,
+    ) -> None:
         self._almacen = almacen
+        self._repo_incidencias = repo_incidencias
 
     def listar_secciones_disponibles(self, usuario: Usuario) -> list[Seccion]:
         return self._almacen.secciones_de_usuario(usuario)
@@ -1062,8 +1150,13 @@ class RepositorioComunicacionMemoria(RepositorioComunicacionBase):
 
     _PATRON_HORA = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
-    def __init__(self, almacen: AlmacenMemoria) -> None:
+    def __init__(
+        self,
+        almacen: AlmacenMemoria,
+        repo_incidencias: RepositorioIncidenciasBase | None = None,
+    ) -> None:
         self._almacen = almacen
+        self._repo_incidencias = repo_incidencias
 
     def listar_secciones_disponibles(self, usuario: Usuario) -> list[Seccion]:
         return self._almacen.secciones_de_usuario(usuario)
@@ -1349,8 +1442,13 @@ class RepositorioComunicacionMemoria(RepositorioComunicacionBase):
 class RepositorioIncidenciasMemoria(RepositorioIncidenciasBase):
     """Gestión de incidencias de infraestructura y su historial en memoria."""
 
-    def __init__(self, almacen: AlmacenMemoria) -> None:
+    def __init__(
+        self,
+        almacen: AlmacenMemoria,
+        repo_incidencias: RepositorioIncidenciasBase | None = None,
+    ) -> None:
         self._almacen = almacen
+        self._repo_incidencias = repo_incidencias
 
     def listar_incidencias(self) -> list[dict[str, object]]:
         ordenadas = sorted(
@@ -1487,13 +1585,37 @@ class RepositorioIncidenciasMemoria(RepositorioIncidenciasBase):
 
 
 class RepositorioReportesMemoria(RepositorioReportesBase):
-    """Consultas para vista previa de reportes y respaldo simulado."""
+    """Consultas para vista previa de reportes combinando PostgreSQL y datos en memoria."""
 
-    def __init__(self, almacen: AlmacenMemoria) -> None:
+    def __init__(
+        self,
+        almacen: AlmacenMemoria,
+        repo_incidencias: RepositorioIncidenciasBase | None = None,
+        repo_escolar: RepositorioEscolarBase | None = None,
+    ) -> None:
         self._almacen = almacen
+        self._repo_incidencias = repo_incidencias
+        self._repo_escolar = repo_escolar
 
     def listar_secciones_disponibles(self, usuario: Usuario) -> list[Seccion]:
-        return self._almacen.secciones_de_usuario(usuario)
+        secciones = list(self._almacen.secciones_de_usuario(usuario))
+        if self._repo_escolar is None:
+            return secciones
+        nombres_vistos = {s.nombre for s in secciones}
+        for fila in self._repo_escolar.listar_secciones(usuario):
+            nombre = str(fila.get("nombre", ""))
+            if nombre and nombre not in nombres_vistos:
+                nombres_vistos.add(nombre)
+                secciones.append(
+                    Seccion(
+                        id_seccion=int(fila.get("id_seccion", 0)),
+                        nombre=nombre,
+                        grado=str(fila.get("grado", "")),
+                        turno=str(fila.get("turno", "")),
+                        id_docente=int(fila.get("id_docente", 0)),
+                    )
+                )
+        return secciones
 
     def consultar_reporte_asistencia(
         self,
@@ -1540,21 +1662,39 @@ class RepositorioReportesMemoria(RepositorioReportesBase):
         fecha_hasta: str = "",
     ) -> list[dict[str, object]]:
         filas: list[dict[str, object]] = []
-        for inc in self._almacen.incidencias:
-            if fecha_desde and inc.fecha < fecha_desde:
-                continue
-            if fecha_hasta and inc.fecha > fecha_hasta:
-                continue
-            filas.append(
-                {
-                    "fecha": inc.fecha,
-                    "ubicacion": inc.ubicacion,
-                    "categoria": inc.categoria,
-                    "descripcion": inc.descripcion,
-                    "reportado_por": inc.reportado_por,
-                    "estado": inc.estado_seguimiento,
-                }
-            )
+        if self._repo_incidencias is not None:
+            for inc in self._repo_incidencias.listar_incidencias():
+                fecha = str(inc.get("fecha", ""))
+                if fecha_desde and fecha < fecha_desde:
+                    continue
+                if fecha_hasta and fecha > fecha_hasta:
+                    continue
+                filas.append(
+                    {
+                        "fecha": fecha,
+                        "ubicacion": str(inc.get("ubicacion", "")),
+                        "categoria": str(inc.get("categoria", "")),
+                        "descripcion": str(inc.get("descripcion", "")),
+                        "reportado_por": str(inc.get("reportado_por", "")),
+                        "estado": str(inc.get("estado_seguimiento", "")),
+                    }
+                )
+        else:
+            for inc in self._almacen.incidencias:
+                if fecha_desde and inc.fecha < fecha_desde:
+                    continue
+                if fecha_hasta and inc.fecha > fecha_hasta:
+                    continue
+                filas.append(
+                    {
+                        "fecha": inc.fecha,
+                        "ubicacion": inc.ubicacion,
+                        "categoria": inc.categoria,
+                        "descripcion": inc.descripcion,
+                        "reportado_por": inc.reportado_por,
+                        "estado": inc.estado_seguimiento,
+                    }
+                )
         filas.sort(key=lambda r: str(r["fecha"]), reverse=True)
         return filas
 
@@ -1563,6 +1703,28 @@ class RepositorioReportesMemoria(RepositorioReportesBase):
         usuario: Usuario,
         nombre_seccion: str = "",
     ) -> list[dict[str, object]]:
+        if self._repo_escolar is not None:
+            filas: list[dict[str, object]] = []
+            for sec in self._repo_escolar.listar_secciones(usuario):
+                sec_nombre = str(sec.get("nombre", ""))
+                if nombre_seccion and sec_nombre != nombre_seccion:
+                    continue
+                id_seccion = int(sec.get("id_seccion", 0))
+                grado = str(sec.get("grado", ""))
+                for mat in self._repo_escolar.listar_matricula_seccion(id_seccion):
+                    filas.append(
+                        {
+                            "seccion": sec_nombre,
+                            "grado": grado,
+                            "documento": str(mat.get("documento", "")),
+                            "estudiante": str(mat.get("nombre", "")),
+                            "fecha_ingreso": str(mat.get("fecha_ingreso", "")),
+                            "estado": str(mat.get("estado", "")),
+                        }
+                    )
+            filas.sort(key=lambda r: (str(r["seccion"]), str(r["estudiante"])))
+            return filas
+
         secciones_map = {
             s.id_seccion: s for s in self._almacen.secciones_de_usuario(usuario)
         }

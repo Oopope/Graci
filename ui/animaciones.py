@@ -35,6 +35,23 @@ def _asegurar_efecto_opacidad(widget: QWidget) -> QGraphicsOpacityEffect:
     return efecto
 
 
+def _ancestro_tiene_efecto(widget: QWidget) -> bool:
+    """Evita anidar QGraphicsEffect en widgets hijos (previene artefactos en Windows)."""
+    padre = widget.parentWidget()
+    while padre is not None:
+        if padre.graphicsEffect() is not None:
+            return True
+        padre = padre.parentWidget()
+    return False
+
+
+def _limpiar_efecto_opacidad(widget: QWidget) -> None:
+    if isinstance(widget.graphicsEffect(), QGraphicsOpacityEffect):
+        widget.setGraphicsEffect(None)
+    widget.updateGeometry()
+    widget.update()
+
+
 def animar_transicion_vista(stacked: QStackedWidget, indice: int) -> None:
     """Cambia de pantalla aplicando un desvanecimiento suave de entrada."""
     if indice < 0 or indice >= stacked.count():
@@ -48,6 +65,10 @@ def animar_transicion_vista(stacked: QStackedWidget, indice: int) -> None:
     if isinstance(anim_anterior, QPropertyAnimation):
         anim_anterior.stop()
 
+    if _ancestro_tiene_efecto(pagina):
+        _limpiar_efecto_opacidad(pagina)
+        return
+
     efecto = _asegurar_efecto_opacidad(pagina)
     efecto.setOpacity(0.25)
 
@@ -56,7 +77,7 @@ def animar_transicion_vista(stacked: QStackedWidget, indice: int) -> None:
     anim.setStartValue(0.25)
     anim.setEndValue(1.0)
     anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-    anim.finished.connect(lambda: pagina.setGraphicsEffect(None))
+    anim.finished.connect(lambda w=pagina: _limpiar_efecto_opacidad(w))
     setattr(pagina, "_anim_transicion", anim)
     anim.start()
 
@@ -125,8 +146,16 @@ def animar_indicador_menu(
 def animar_aparicion_widget(
     widget: QWidget,
     duracion_ms: int = DURACION_DIALOGO_MS,
-) -> QPropertyAnimation:
-    """Anima la aparición suave de diálogos y notificaciones."""
+) -> QPropertyAnimation | None:
+    """Anima la aparición suave y retira el efecto de opacidad al finalizar."""
+    anim_anterior = getattr(widget, "_anim_aparicion", None)
+    if isinstance(anim_anterior, QPropertyAnimation):
+        anim_anterior.stop()
+
+    if _ancestro_tiene_efecto(widget):
+        _limpiar_efecto_opacidad(widget)
+        return None
+
     efecto = _asegurar_efecto_opacidad(widget)
     efecto.setOpacity(0.0)
 
@@ -135,6 +164,7 @@ def animar_aparicion_widget(
     anim.setStartValue(0.0)
     anim.setEndValue(1.0)
     anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+    anim.finished.connect(lambda w=widget: _limpiar_efecto_opacidad(w))
     setattr(widget, "_anim_aparicion", anim)
     anim.start()
     return anim

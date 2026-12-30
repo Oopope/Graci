@@ -328,3 +328,5 @@ class ResumenPanel:
     incidencias_pendientes: int
     avisos_publicados: int
     serie_semanal: tuple[AsistenciaDiaSemana, ...]
+    serie_15d: tuple[AsistenciaDiaSemana, ...] = ()
+    serie_mes: tuple[AsistenciaDiaSemana, ...] = ()

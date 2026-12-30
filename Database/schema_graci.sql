@@ -4,6 +4,8 @@
 -- Sin mensajeria interna.
 -- =============================================================================
 
+SET client_encoding TO 'UTF8';
+
 CREATE TABLE usuarios (
   id_usuario INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   cedula VARCHAR(20) NOT NULL UNIQUE,

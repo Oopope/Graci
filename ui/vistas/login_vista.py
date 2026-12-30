@@ -4,11 +4,13 @@ import qtawesome as qta
 from PyQt6.QtCore import QEvent, QObject, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QStackedWidget,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -18,7 +20,8 @@ from PyQt6.QtWidgets import (
 from datos.modelos import NOMBRE_INSTITUCION, NOMBRE_SISTEMA, UBICACION_INSTITUCION, Usuario
 from datos.repositorio_base import RepositorioAutenticacionBase
 from datos.rutas import ruta_recurso
-from ui.animaciones import animar_aparicion_widget, instalar_animacion_hover
+from ui.animaciones import animar_aparicion_widget
+from ui.componentes.campo_cedula import CampoCedula
 from ui.componentes.dialogo_base import DialogoBase
 
 
@@ -74,6 +77,41 @@ class _DialogoCambioClaveObligatorio(DialogoBase):
         self.accept()
 
 
+class _DialogoCodigoInicial(DialogoBase):
+    """Muestra una sola vez el código de recuperación del primer Coordinador."""
+
+    def __init__(self, correo: str, codigo: str, parent: QWidget | None = None) -> None:
+        super().__init__(
+            titulo="Primer Coordinador creado",
+            subtitulo=(
+                f"Cuenta activa para {correo}. Guarda este código de recuperación "
+                "de un solo uso; solo se muestra ahora porque se almacena cifrado con bcrypt."
+            ),
+            texto_guardar="Ir a iniciar sesión",
+            parent=parent,
+        )
+        self._codigo = codigo
+        self._btn_cancelar.setVisible(False)
+
+        campo = QLineEdit(self)
+        campo.setReadOnly(True)
+        campo.setText(codigo)
+
+        btn_copiar = QPushButton("  Copiar código", self)
+        btn_copiar.setProperty("tipo", "secundario")
+        btn_copiar.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_copiar.setIcon(qta.icon("fa5s.copy", color="#103058"))
+        btn_copiar.clicked.connect(self._copiar)
+
+        self.cuerpo.addWidget(campo)
+        self.cuerpo.addWidget(btn_copiar)
+
+    def _copiar(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self._codigo)
+
+
 class LoginVista(QWidget):
     """Acceso institucional con inicio de sesión, solicitud de registro y recuperación offline."""
 
@@ -98,6 +136,7 @@ class LoginVista(QWidget):
 
         self._construir_ui()
         self._configurar_orden_tabulacion()
+        self._verificar_estado_inicial()
 
     def _construir_ui(self) -> None:
         raiz = QHBoxLayout(self)
@@ -108,7 +147,6 @@ class LoginVista(QWidget):
         tarjeta.setObjectName("tarjetaLogin")
         tarjeta.setMinimumWidth(900)
         tarjeta.setMaximumWidth(1000)
-        instalar_animacion_hover(tarjeta, radio_normal=10.0, radio_hover=18.0)
 
         layout_tarjeta = QHBoxLayout(tarjeta)
         layout_tarjeta.setContentsMargins(0, 0, 0, 0)
@@ -187,10 +225,17 @@ class LoginVista(QWidget):
         self._texto_banner.setObjectName("textoBanner")
         self._texto_banner.setProperty("estado", "error")
         self._texto_banner.setWordWrap(True)
+        self._btn_reintentar_bd = QPushButton("Reintentar", self._banner_estado)
+        self._btn_reintentar_bd.setProperty("tipo", "secundario")
+        self._btn_reintentar_bd.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_reintentar_bd.setVisible(False)
+        self._btn_reintentar_bd.clicked.connect(self._verificar_estado_inicial)
         layout_banner.addWidget(self._icono_banner)
         layout_banner.addWidget(self._texto_banner, 1)
+        layout_banner.addWidget(self._btn_reintentar_bd)
 
-        self._tabs = QTabWidget(panel_der)
+        self._stack_acceso = QStackedWidget(panel_der)
+        self._tabs = QTabWidget(self._stack_acceso)
         self._tabs.setObjectName("tabsAcceso")
         self._tabs.currentChanged.connect(lambda _idx: self._ocultar_banner())
 
@@ -198,8 +243,11 @@ class LoginVista(QWidget):
         self._construir_tab_registro()
         self._construir_tab_recuperacion()
 
+        self._stack_acceso.addWidget(self._tabs)
+        self._stack_acceso.addWidget(self._construir_primer_coordinador())
+
         layout_der.addWidget(self._banner_estado)
-        layout_der.addWidget(self._tabs, 1)
+        layout_der.addWidget(self._stack_acceso, 1)
 
         layout_tarjeta.addWidget(panel_izq)
         layout_tarjeta.addWidget(panel_der, 1)
@@ -268,58 +316,99 @@ class LoginVista(QWidget):
         self._boton_ingresar.setIcon(qta.icon("fa5s.sign-in-alt", color="#FFFFFF"))
         self._boton_ingresar.clicked.connect(self._intentar_ingresar)
 
-        # Correos ficticios de referencia (clic completa solo el correo; sin claves en memoria)
-        tarjeta_pruebas = QFrame(tab)
-        tarjeta_pruebas.setObjectName("tarjetaPrueba")
-        layout_pruebas = QVBoxLayout(tarjeta_pruebas)
-        layout_pruebas.setContentsMargins(12, 10, 12, 10)
-        layout_pruebas.setSpacing(5)
-
-        lbl_pruebas = QLabel(
-            "Correos de prueba (clic para autocompletar el correo; la clave se valida con bcrypt):",
-            tarjeta_pruebas,
-        )
-        lbl_pruebas.setObjectName("textoSecundario")
-        lbl_pruebas.setWordWrap(True)
-        layout_pruebas.addWidget(lbl_pruebas)
-
-        self._botones_demo: list[QPushButton] = []
-        for usuario in self._repositorio.listar_cuentas_prueba():
-            rol_etiqueta = usuario.rol if usuario.rol != "Sin asignar" else "Solicitud"
-            btn_demo = QPushButton(
-                f"  {rol_etiqueta} ({usuario.estado_cuenta}): {usuario.correo}",
-                tarjeta_pruebas,
-            )
-            btn_demo.setProperty("tipo", "enlaceCuenta")
-            btn_demo.setCursor(Qt.CursorShape.PointingHandCursor)
-            icono_cuenta = (
-                "fa5s.user-check"
-                if usuario.estado_cuenta == "Activo"
-                else ("fa5s.hourglass-half" if usuario.estado_cuenta == "Pendiente" else "fa5s.user-slash")
-            )
-            color_cuenta = (
-                "#0E7888"
-                if usuario.estado_cuenta == "Activo"
-                else ("#B45309" if usuario.estado_cuenta == "Pendiente" else "#B91C1C")
-            )
-            btn_demo.setIcon(qta.icon(icono_cuenta, color=color_cuenta))
-            btn_demo.clicked.connect(
-                lambda _checked=False, c=usuario.correo: self._rellenar_correo(c)
-            )
-            layout_pruebas.addWidget(btn_demo)
-            self._botones_demo.append(btn_demo)
-
         layout.addWidget(titulo)
         layout.addWidget(subtitulo)
         layout.addWidget(lbl_correo)
         layout.addWidget(self._input_correo)
         layout.addWidget(lbl_clave)
         layout.addWidget(self._contenedor_clave)
+        layout.addSpacing(6)
         layout.addWidget(self._boton_ingresar)
-        layout.addWidget(tarjeta_pruebas)
         layout.addStretch(1)
 
         self._tabs.addTab(tab, qta.icon("fa5s.sign-in-alt", color="#103058"), "Iniciar sesión")
+
+    def _construir_primer_coordinador(self) -> QWidget:
+        panel = QFrame(self._stack_acceso)
+        panel.setObjectName("tarjetaContenido")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(8)
+
+        titulo = QLabel("Configuración inicial — Primer Coordinador", panel)
+        titulo.setObjectName("tituloLogin")
+        subtitulo = QLabel(
+            "No hay usuarios registrados en la base de datos. Crea el primer Coordinador para administrar el sistema.",
+            panel,
+        )
+        subtitulo.setObjectName("subtituloLogin")
+        subtitulo.setWordWrap(True)
+
+        self._init_nombre = QLineEdit(panel)
+        self._init_nombre.setPlaceholderText("Nombre y apellido")
+
+        fila_ced_cor = QHBoxLayout()
+        fila_ced_cor.setSpacing(10)
+
+        col_ced = QVBoxLayout()
+        col_ced.setSpacing(4)
+        lbl_init_ced = QLabel("Cédula de identidad", panel)
+        lbl_init_ced.setObjectName("etiquetaCampo")
+        self._init_cedula = CampoCedula(parent=panel)
+        col_ced.addWidget(lbl_init_ced)
+        col_ced.addWidget(self._init_cedula)
+
+        col_cor = QVBoxLayout()
+        col_cor.setSpacing(4)
+        lbl_init_cor = QLabel("Correo electrónico", panel)
+        lbl_init_cor.setObjectName("etiquetaCampo")
+        self._init_correo = QLineEdit(panel)
+        self._init_correo.setPlaceholderText("coordinador@luisacaceres.edu.ve")
+        col_cor.addWidget(lbl_init_cor)
+        col_cor.addWidget(self._init_correo)
+
+        fila_ced_cor.addLayout(col_ced, 1)
+        fila_ced_cor.addLayout(col_cor, 1)
+
+        self._init_especialidad = QLineEdit(panel)
+        self._init_especialidad.setPlaceholderText("Cargo (Ej. Coordinación Académica)")
+
+        fila_claves = QHBoxLayout()
+        fila_claves.setSpacing(8)
+        self._init_clave = QLineEdit(panel)
+        self._init_clave.setEchoMode(QLineEdit.EchoMode.Password)
+        self._init_clave.setPlaceholderText("Contraseña (mín. 8, letras y números)")
+        self._init_confirmar = QLineEdit(panel)
+        self._init_confirmar.setEchoMode(QLineEdit.EchoMode.Password)
+        self._init_confirmar.setPlaceholderText("Confirmar contraseña")
+        fila_claves.addWidget(self._init_clave)
+        fila_claves.addWidget(self._init_confirmar)
+
+        btn_crear = QPushButton("  Crear primer Coordinador", panel)
+        btn_crear.setProperty("tipo", "primario")
+        btn_crear.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_crear.setIcon(qta.icon("fa5s.user-shield", color="#FFFFFF"))
+        btn_crear.clicked.connect(self._crear_primer_coordinador)
+
+        layout.addWidget(titulo)
+        layout.addWidget(subtitulo)
+        lbl_init_nom = QLabel("Nombre completo", panel)
+        lbl_init_nom.setObjectName("etiquetaCampo")
+        layout.addWidget(lbl_init_nom)
+        layout.addWidget(self._init_nombre)
+        layout.addLayout(fila_ced_cor)
+        lbl_esp = QLabel("Cargo o especialidad", panel)
+        lbl_esp.setObjectName("etiquetaCampo")
+        lbl_clv = QLabel("Contraseña y confirmación", panel)
+        lbl_clv.setObjectName("etiquetaCampo")
+        layout.addWidget(lbl_esp)
+        layout.addWidget(self._init_especialidad)
+        layout.addWidget(lbl_clv)
+        layout.addLayout(fila_claves)
+        layout.addSpacing(4)
+        layout.addWidget(btn_crear)
+        layout.addStretch(1)
+        return panel
 
     def _construir_tab_registro(self) -> None:
         tab = QWidget(self._tabs)
@@ -340,13 +429,27 @@ class LoginVista(QWidget):
         self._reg_nombre.setPlaceholderText("Nombre y apellido")
 
         fila_ced_cor = QHBoxLayout()
-        fila_ced_cor.setSpacing(8)
-        self._reg_cedula = QLineEdit(tab)
-        self._reg_cedula.setPlaceholderText("Cédula (Ej. V-24111222)")
+        fila_ced_cor.setSpacing(10)
+
+        col_reg_ced = QVBoxLayout()
+        col_reg_ced.setSpacing(4)
+        lbl_reg_ced = QLabel("Cédula de identidad", tab)
+        lbl_reg_ced.setObjectName("etiquetaCampo")
+        self._reg_cedula = CampoCedula(parent=tab)
+        col_reg_ced.addWidget(lbl_reg_ced)
+        col_reg_ced.addWidget(self._reg_cedula)
+
+        col_reg_cor = QVBoxLayout()
+        col_reg_cor.setSpacing(4)
+        lbl_reg_cor = QLabel("Correo electrónico", tab)
+        lbl_reg_cor.setObjectName("etiquetaCampo")
         self._reg_correo = QLineEdit(tab)
         self._reg_correo.setPlaceholderText("correo@luisacaceres.edu.ve")
-        fila_ced_cor.addWidget(self._reg_cedula, 1)
-        fila_ced_cor.addWidget(self._reg_correo, 2)
+        col_reg_cor.addWidget(lbl_reg_cor)
+        col_reg_cor.addWidget(self._reg_correo)
+
+        fila_ced_cor.addLayout(col_reg_ced, 1)
+        fila_ced_cor.addLayout(col_reg_cor, 1)
 
         self._reg_especialidad = QLineEdit(tab)
         self._reg_especialidad.setPlaceholderText("Cargo o especialidad (Ej. Docente 3.º grado)")
@@ -373,8 +476,6 @@ class LoginVista(QWidget):
 
         lbl_nom = QLabel("Nombre completo", tab)
         lbl_nom.setObjectName("etiquetaCampo")
-        lbl_ced = QLabel("Cédula y correo electrónico", tab)
-        lbl_ced.setObjectName("etiquetaCampo")
         lbl_esp = QLabel("Especialidad o cargo", tab)
         lbl_esp.setObjectName("etiquetaCampo")
         lbl_clv = QLabel("Contraseña y confirmación", tab)
@@ -382,7 +483,6 @@ class LoginVista(QWidget):
 
         layout.addWidget(lbl_nom)
         layout.addWidget(self._reg_nombre)
-        layout.addWidget(lbl_ced)
         layout.addLayout(fila_ced_cor)
         layout.addWidget(lbl_esp)
         layout.addWidget(self._reg_especialidad)
@@ -461,10 +561,6 @@ class LoginVista(QWidget):
         self.setTabOrder(self._input_correo, self._input_clave)
         self.setTabOrder(self._input_clave, self._boton_ojo)
         self.setTabOrder(self._boton_ojo, self._boton_ingresar)
-        anterior: QWidget = self._boton_ingresar
-        for btn in self._botones_demo:
-            self.setTabOrder(anterior, btn)
-            anterior = btn
 
     def eventFilter(self, objeto: QObject | None, evento: QEvent | None) -> bool:
         """Resalta el contenedor de contraseña cuando el campo interno recibe foco."""
@@ -505,7 +601,59 @@ class LoginVista(QWidget):
         self._input_clave.clear()
         self._input_clave.setFocus()
 
-    def _mostrar_banner(self, mensaje: str, estado: str = "error") -> None:
+    def _verificar_estado_inicial(self) -> None:
+        hay, error = self._repositorio.hay_usuarios()
+        if error is not None:
+            self._stack_acceso.setCurrentIndex(0)
+            self._mostrar_banner(error, estado="error", mostrar_reintento=True)
+            return
+        if not hay:
+            self._stack_acceso.setCurrentIndex(1)
+            self._mostrar_banner(
+                "Base sin usuarios: registra el primer Coordinador para comenzar.",
+                estado="info",
+            )
+            return
+        self._stack_acceso.setCurrentIndex(0)
+        self._ocultar_banner()
+
+    def _crear_primer_coordinador(self) -> None:
+        coord, codigo, error = self._repositorio.crear_primer_coordinador(
+            cedula=self._init_cedula.text(),
+            nombre=self._init_nombre.text(),
+            correo=self._init_correo.text(),
+            especialidad=self._init_especialidad.text(),
+            clave=self._init_clave.text(),
+            confirmar_clave=self._init_confirmar.text(),
+        )
+        if error is not None or coord is None or codigo is None:
+            self._mostrar_banner(error or "No se pudo crear el primer Coordinador.", estado="error")
+            return
+
+        self._init_nombre.clear()
+        self._init_cedula.clear()
+        self._init_correo.clear()
+        self._init_especialidad.clear()
+        self._init_clave.clear()
+        self._init_confirmar.clear()
+        self._stack_acceso.setCurrentIndex(0)
+        self._tabs.setCurrentIndex(0)
+        self._input_correo.setText(coord.correo)
+        self._input_clave.clear()
+        self._mostrar_banner(
+            f"Primer Coordinador '{coord.nombre}' creado. Inicia sesión con tu contraseña.",
+            estado="info",
+        )
+        dialogo = _DialogoCodigoInicial(coord.correo, codigo, parent=self)
+        dialogo.exec()
+        self._input_clave.setFocus()
+
+    def _mostrar_banner(
+        self,
+        mensaje: str,
+        estado: str = "error",
+        mostrar_reintento: bool = False,
+    ) -> None:
         icono = {
             "error": ("fa5s.exclamation-circle", "#B91C1C"),
             "alerta": ("fa5s.exclamation-triangle", "#B45309"),
@@ -515,13 +663,18 @@ class LoginVista(QWidget):
         self._banner_estado.setProperty("estado", estado)
         self._texto_banner.setProperty("estado", estado)
         self._texto_banner.setText(mensaje)
+        self._btn_reintentar_bd.setVisible(mostrar_reintento)
         for widget in (self._banner_estado, self._texto_banner):
             widget.style().unpolish(widget)
             widget.style().polish(widget)
         self._banner_estado.setVisible(True)
+        self._banner_estado.adjustSize()
+        if self._banner_estado.parentWidget() and self._banner_estado.parentWidget().layout():
+            self._banner_estado.parentWidget().layout().activate()
         animar_aparicion_widget(self._banner_estado, duracion_ms=160)
 
     def _ocultar_banner(self) -> None:
+        self._btn_reintentar_bd.setVisible(False)
         self._banner_estado.setVisible(False)
 
     def _intentar_ingresar(self) -> None:
@@ -600,8 +753,8 @@ class LoginVista(QWidget):
         """Restablece los campos al cerrar sesión."""
         self._input_correo.clear()
         self._input_clave.clear()
-        self._ocultar_banner()
         if self._clave_visible:
             self._alternar_visibilidad_clave()
         self._tabs.setCurrentIndex(0)
+        self._verificar_estado_inicial()
         self._input_correo.setFocus()

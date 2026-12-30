@@ -1,4 +1,4 @@
-"""Pantalla 8: Incidencias de infraestructura, clasificador simulado e historial."""
+"""Pantalla 8: Incidencias de infraestructura, sugerencia IA e historial."""
 
 import qtawesome as qta
 from PyQt6.QtCore import QDate, Qt
@@ -19,26 +19,26 @@ from PyQt6.QtWidgets import (
 
 from datos.modelos import CATEGORIAS_INCIDENCIA, ESTADOS_INCIDENCIA, Usuario
 from datos.repositorio_base import RepositorioIncidenciasBase
-from ia.clasificador import ClasificadorIncidenciasSimulado, SugerenciaCategoria
+from ia.clasificador import ClasificadorIncidenciasModelo, SugerenciaCategoria
 from ui.animaciones import animar_aparicion_widget
 from ui.componentes.notificacion import mostrar_toast
 from ui.componentes.tabla_base import TablaBase
 
 
 class IncidenciasVista(QWidget):
-    """Gestión de incidencias con sugerencia simulada de categoría e historial."""
+    """Gestión de incidencias con sugerencia de categoría mediante modelo entrenado."""
 
     def __init__(
         self,
         usuario: Usuario,
         repositorio: RepositorioIncidenciasBase,
-        clasificador: ClasificadorIncidenciasSimulado | None = None,
+        clasificador: ClasificadorIncidenciasModelo | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._usuario = usuario
         self._repositorio = repositorio
-        self._clasificador = clasificador or ClasificadorIncidenciasSimulado()
+        self._clasificador = clasificador or ClasificadorIncidenciasModelo()
         self._id_incidencia_edicion: int | None = None
         self._ultima_sugerencia: SugerenciaCategoria | None = None
 
@@ -284,8 +284,13 @@ class IncidenciasVista(QWidget):
 
     def refrescar(self) -> None:
         """Recarga la tabla de incidencias y el historial de cambios."""
-        self._tabla_incidencias.establecer_registros(self._repositorio.listar_incidencias())
+        incidencias = self._repositorio.listar_incidencias()
+        error_bd = getattr(self._repositorio, "ultimo_error", None)
+        self._tabla_incidencias.establecer_registros(incidencias)
         self._recargar_historial()
+        error_bd = error_bd or getattr(self._repositorio, "ultimo_error", None)
+        if error_bd and self.isVisible():
+            mostrar_toast(self.window(), error_bd, nivel="error")
 
     def _recargar_historial(self) -> None:
         id_filtro = (
@@ -342,16 +347,26 @@ class IncidenciasVista(QWidget):
             descripcion=descripcion,
             ubicacion=self._input_ubicacion.text(),
         )
+        if not sugerencia.disponible:
+            mostrar_toast(
+                self.window(),
+                self._clasificador.error_carga
+                or "El modelo entrenado no está disponible.",
+                nivel="error",
+            )
+            return
         self._ultima_sugerencia = sugerencia
-        self._lbl_rotulo_sugerencia.setText(
-            f"{sugerencia.etiqueta_origen}: {sugerencia.categoria} ({sugerencia.confianza_porcentaje}% confianza)"
-        )
-        if sugerencia.palabras_detectadas:
-            pistas = ", ".join(sugerencia.palabras_detectadas)
-            detalle = f"Términos detectados: {pistas}. Confirma o corrige manualmente."
+        if sugerencia.confianza_porcentaje is not None:
+            encabezado = (
+                f"{sugerencia.etiqueta_origen}: {sugerencia.categoria} "
+                f"({sugerencia.confianza_porcentaje}% de probabilidad)"
+            )
         else:
-            detalle = "Sin coincidencias directas; puedes confirmar o seleccionar otra categoría."
-        self._lbl_detalle_sugerencia.setText(detalle)
+            encabezado = f"{sugerencia.etiqueta_origen}: {sugerencia.categoria}"
+        self._lbl_rotulo_sugerencia.setText(encabezado)
+        self._lbl_detalle_sugerencia.setText(
+            "Revisa la sugerencia: pulsa Confirmar para aplicarla o Corregir para elegir otra categoría."
+        )
         self._caja_sugerencia.setVisible(True)
         animar_aparicion_widget(self._caja_sugerencia, duracion_ms=160)
 
@@ -363,7 +378,7 @@ class IncidenciasVista(QWidget):
             self._combo_categoria.setCurrentIndex(idx)
         mostrar_toast(
             self.window(),
-            f"Categoría '{self._ultima_sugerencia.categoria}' confirmada (ejemplo simulado).",
+            f"Categoría '{self._ultima_sugerencia.categoria}' confirmada.",
             nivel="info",
         )
 

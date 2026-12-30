@@ -17,6 +17,15 @@ from PyQt6.QtWidgets import (
 )
 
 from datos.modelos import MODULOS_ORDENADOS, NOMBRE_INSTITUCION, NOMBRE_SISTEMA, Usuario
+from datos.repositorio_base import (
+    RepositorioAsistenciaBase,
+    RepositorioComunicacionBase,
+    RepositorioEscolarBase,
+    RepositorioIncidenciasBase,
+    RepositorioPanelBase,
+    RepositorioReportesBase,
+    RepositorioUsuariosBase,
+)
 from datos.repositorios_memoria import (
     AlmacenMemoria,
     RepositorioAsistenciaMemoria,
@@ -27,8 +36,17 @@ from datos.repositorios_memoria import (
     RepositorioReportesMemoria,
     RepositorioUsuariosMemoria,
 )
+from datos.repositorios_postgres import (
+    RepositorioAsistenciaPostgres,
+    RepositorioComunicacionPostgres,
+    RepositorioEscolarPostgres,
+    RepositorioIncidenciasPostgres,
+    RepositorioPanelPostgres,
+    RepositorioReportesPostgres,
+    RepositorioUsuariosPostgres,
+)
 from datos.rutas import ruta_recurso
-from ia.clasificador import ClasificadorIncidenciasSimulado
+from ia.clasificador import ClasificadorIncidenciasModelo
 from ui.animaciones import animar_transicion_vista
 from ui.componentes.barra_lateral import BarraLateral
 from ui.componentes.notificacion import mostrar_toast
@@ -51,11 +69,53 @@ class VentanaPrincipal(QMainWindow):
         self,
         usuario: Usuario,
         almacen: AlmacenMemoria | None = None,
+        repositorio_usuarios: RepositorioUsuariosBase | None = None,
+        repositorio_escolar: RepositorioEscolarBase | None = None,
+        repositorio_incidencias: RepositorioIncidenciasBase | None = None,
+        repositorio_asistencia: RepositorioAsistenciaBase | None = None,
+        repositorio_comunicacion: RepositorioComunicacionBase | None = None,
+        repositorio_panel: RepositorioPanelBase | None = None,
+        repositorio_reportes: RepositorioReportesBase | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._usuario = usuario
         self._almacen = almacen or AlmacenMemoria()
+        self._repo_usuarios = repositorio_usuarios or RepositorioUsuariosMemoria(self._almacen)
+        self._repo_escolar = repositorio_escolar or RepositorioEscolarMemoria(self._almacen)
+        self._repo_incidencias = repositorio_incidencias or RepositorioIncidenciasMemoria(
+            self._almacen
+        )
+        self._repo_asistencia = repositorio_asistencia or RepositorioAsistenciaMemoria(
+            self._almacen
+        )
+        self._repo_comunicacion = repositorio_comunicacion or RepositorioComunicacionMemoria(
+            self._almacen
+        )
+        self._repo_panel = repositorio_panel or RepositorioPanelMemoria(
+            self._almacen,
+            repo_incidencias=self._repo_incidencias,
+        )
+        self._repo_reportes = repositorio_reportes or RepositorioReportesMemoria(
+            self._almacen,
+            repo_incidencias=self._repo_incidencias,
+            repo_escolar=self._repo_escolar,
+        )
+        self._modulos_en_bd: set[str] = set()
+        if isinstance(self._repo_panel, RepositorioPanelPostgres):
+            self._modulos_en_bd.add("panel")
+        if isinstance(self._repo_usuarios, RepositorioUsuariosPostgres):
+            self._modulos_en_bd.add("usuarios")
+        if isinstance(self._repo_escolar, RepositorioEscolarPostgres):
+            self._modulos_en_bd.add("datos_escolares")
+        if isinstance(self._repo_asistencia, RepositorioAsistenciaPostgres):
+            self._modulos_en_bd.add("asistencia")
+        if isinstance(self._repo_comunicacion, RepositorioComunicacionPostgres):
+            self._modulos_en_bd.add("comunicacion")
+        if isinstance(self._repo_incidencias, RepositorioIncidenciasPostgres):
+            self._modulos_en_bd.add("incidencias")
+        if isinstance(self._repo_reportes, RepositorioReportesPostgres):
+            self._modulos_en_bd.add("reportes")
         self._indices_modulo: dict[str, int] = {}
         self._vistas_modulo: dict[str, QWidget] = {}
         self._titulos_modulo: dict[str, str] = {
@@ -145,8 +205,9 @@ class VentanaPrincipal(QMainWindow):
         self._boton_resumen.setIconSize(QSize(15, 15))
         self._boton_resumen.clicked.connect(self._mostrar_resumen_pendientes)
 
-        insignia_demo = QLabel("Datos en memoria", barra_superior)
-        insignia_demo.setObjectName("insigniaDemo")
+        self._insignia_origen = QLabel("Datos en memoria", barra_superior)
+        self._insignia_origen.setObjectName("insigniaDemo")
+        self._insignia_origen.setProperty("origen", "memoria")
 
         # Píldora de usuario con iniciales (sin foto) + menú de sesión
         pildora_usuario = QFrame(barra_superior)
@@ -184,7 +245,7 @@ class VentanaPrincipal(QMainWindow):
         layout_sup.addWidget(self._input_busqueda_rapida)
         layout_sup.addWidget(self._boton_buscar)
         layout_sup.addWidget(self._boton_resumen)
-        layout_sup.addWidget(insignia_demo)
+        layout_sup.addWidget(self._insignia_origen)
         layout_sup.addWidget(pildora_usuario)
 
         self._stack = QStackedWidget(superficie)
@@ -197,14 +258,14 @@ class VentanaPrincipal(QMainWindow):
 
     def _cargar_paginas(self) -> None:
         permisos = self._usuario.permisos
-        repo_panel = RepositorioPanelMemoria(self._almacen)
-        repo_usuarios = RepositorioUsuariosMemoria(self._almacen)
-        repo_escolar = RepositorioEscolarMemoria(self._almacen)
-        repo_asistencia = RepositorioAsistenciaMemoria(self._almacen)
-        repo_comunicacion = RepositorioComunicacionMemoria(self._almacen)
-        repo_incidencias = RepositorioIncidenciasMemoria(self._almacen)
-        repo_reportes = RepositorioReportesMemoria(self._almacen)
-        clasificador = ClasificadorIncidenciasSimulado()
+        repo_panel = self._repo_panel
+        repo_usuarios = self._repo_usuarios
+        repo_escolar = self._repo_escolar
+        repo_asistencia = self._repo_asistencia
+        repo_comunicacion = self._repo_comunicacion
+        repo_incidencias = self._repo_incidencias
+        repo_reportes = self._repo_reportes
+        clasificador = ClasificadorIncidenciasModelo()
 
         for clave, _titulo, _icono in MODULOS_ORDENADOS:
             if clave not in permisos.modulos_visibles:
@@ -275,15 +336,17 @@ class VentanaPrincipal(QMainWindow):
     def _mostrar_resumen_pendientes(self) -> None:
         menu = QMenu(self)
         pendientes_registro = sum(
-            1 for u in self._almacen.usuarios if u.estado_cuenta == "Pendiente"
+            1 for u in self._repo_usuarios.listar_usuarios() if u.estado_cuenta == "Pendiente"
         )
         inc_pendientes = sum(
             1
-            for i in self._almacen.incidencias
-            if i.estado_seguimiento in ("Abierta", "En revisión")
+            for i in self._repo_incidencias.listar_incidencias()
+            if i.get("estado_seguimiento") in ("Abierta", "En revisión")
         )
         avisos_pub = sum(
-            1 for a in self._almacen.avisos if a.estado_compartir == "Publicado"
+            1
+            for a in self._repo_comunicacion.listar_avisos()
+            if a.get("estado_compartir") == "Publicado"
         )
 
         if "usuarios" in self._indices_modulo:
@@ -332,6 +395,7 @@ class VentanaPrincipal(QMainWindow):
             refrescar()
         self._barra_lateral.seleccionar_modulo(clave)
         self._lbl_titulo_pagina.setText(self._titulos_modulo[clave])
+        self._insignia_origen.setVisible(clave not in self._modulos_en_bd)
         animar_transicion_vista(self._stack, self._indices_modulo[clave])
 
     def obtener_vista(self, clave: str) -> QWidget | None:

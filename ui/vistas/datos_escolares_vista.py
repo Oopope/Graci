@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 
 from datos.modelos import GRADOS_DISPONIBLES, TURNOS_DISPONIBLES, Usuario
 from datos.repositorio_base import RepositorioEscolarBase
+from ui.componentes.campo_cedula import CampoCedula
 from ui.componentes.dialogo_base import DialogoBase
 from ui.componentes.notificacion import mostrar_toast
 from ui.componentes.tabla_base import TablaBase
@@ -45,8 +46,11 @@ class _DialogoEstudiante(DialogoBase):
         self._input_nombre = QLineEdit(self)
         self._input_nombre.setPlaceholderText("Nombre completo del estudiante")
 
-        self._input_documento = QLineEdit(self)
-        self._input_documento.setPlaceholderText("Ej. CE-11928374651 o V-33104521")
+        self._input_documento = CampoCedula(
+            permitir_escolar=True,
+            placeholder_numero="11928374651",
+            parent=self,
+        )
 
         self._input_fecha = QDateEdit(self)
         self._input_fecha.setCalendarPopup(True)
@@ -70,7 +74,7 @@ class _DialogoEstudiante(DialogoBase):
 
         if registro is not None:
             self._input_nombre.setText(str(registro["nombre"]))
-            self._input_documento.setText(str(registro["documento"]))
+            self._input_documento.establecer_valor(str(registro["documento"]))
             fecha = QDate.fromString(str(registro["fecha_nacimiento"]), "yyyy-MM-dd")
             if fecha.isValid():
                 self._input_fecha.setDate(fecha)
@@ -112,7 +116,7 @@ class _DialogoDocente(DialogoBase):
         es_edicion = registro is not None
         super().__init__(
             titulo="Editar docente" if es_edicion else "Nuevo docente",
-            subtitulo="Los datos se guardan en memoria durante la Fase 1.",
+            subtitulo="Registra o actualiza los datos personales del docente.",
             texto_guardar="Guardar" if es_edicion else "Registrar docente",
             parent=parent,
         )
@@ -122,8 +126,7 @@ class _DialogoDocente(DialogoBase):
         self._input_nombre = QLineEdit(self)
         self._input_nombre.setPlaceholderText("Nombre y apellido")
 
-        self._input_cedula = QLineEdit(self)
-        self._input_cedula.setPlaceholderText("Ej. V-20554321")
+        self._input_cedula = CampoCedula(parent=self)
 
         self._input_correo = QLineEdit(self)
         self._input_correo.setPlaceholderText("docente@luisacaceres.edu.ve")
@@ -149,7 +152,7 @@ class _DialogoDocente(DialogoBase):
             self.cuerpo.addWidget(self._check_activo)
             assert registro is not None
             self._input_nombre.setText(str(registro["nombre"]))
-            self._input_cedula.setText(str(registro["cedula"]))
+            self._input_cedula.establecer_valor(str(registro["cedula"]))
             self._input_correo.setText(str(registro["correo"]))
             self._input_especialidad.setText(str(registro["especialidad"]))
             self._check_activo.setChecked(bool(registro["activo"]))
@@ -589,14 +592,19 @@ class DatosEscolaresVista(QWidget):
 
     def refrescar(self) -> None:
         """Recarga estudiantes, docentes, secciones y la matrícula activa."""
-        self._tabla_estudiantes.establecer_registros(
-            self._repositorio.listar_estudiantes(self._usuario)
-        )
-        self._tabla_docentes.establecer_registros(
-            self._repositorio.listar_docentes(self._usuario)
-        )
+        estudiantes = self._repositorio.listar_estudiantes(self._usuario)
+        error_bd = getattr(self._repositorio, "ultimo_error", None)
+        docentes = self._repositorio.listar_docentes(self._usuario)
+        error_bd = error_bd or getattr(self._repositorio, "ultimo_error", None)
         secciones = self._repositorio.listar_secciones(self._usuario)
+        error_bd = error_bd or getattr(self._repositorio, "ultimo_error", None)
+
+        self._tabla_estudiantes.establecer_registros(estudiantes)
+        self._tabla_docentes.establecer_registros(docentes)
         self._tabla_secciones.establecer_registros(secciones)
+
+        if error_bd and self.isVisible():
+            mostrar_toast(self.window(), error_bd, nivel="error")
 
         if secciones:
             id_actual = (
@@ -628,7 +636,7 @@ class DatosEscolaresVista(QWidget):
         dialogo = _DialogoEstudiante(self._repositorio, parent=self)
         if dialogo.exec() == _DialogoEstudiante.DialogCode.Accepted:
             self.refrescar()
-            mostrar_toast(self.window(), "Estudiante registrado en memoria.", nivel="info")
+            mostrar_toast(self.window(), "Estudiante registrado correctamente.", nivel="info")
 
     def _editar_estudiante(self) -> None:
         reg = self._tabla_estudiantes.registro_seleccionado()
@@ -644,7 +652,7 @@ class DatosEscolaresVista(QWidget):
         dialogo = _DialogoDocente(self._repositorio, parent=self)
         if dialogo.exec() == _DialogoDocente.DialogCode.Accepted:
             self.refrescar()
-            mostrar_toast(self.window(), "Docente registrado en memoria.", nivel="info")
+            mostrar_toast(self.window(), "Docente registrado correctamente.", nivel="info")
 
     def _editar_docente(self) -> None:
         reg = self._tabla_docentes.registro_seleccionado()

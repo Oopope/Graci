@@ -1,140 +1,93 @@
-"""Módulo de clasificación simulada de incidencias para la Fase 1."""
+"""Servicio de sugerencia de categoría mediante modelo entrenado (sin entrenamiento en UI)."""
 
 from dataclasses import dataclass
+from pathlib import Path
+
+import joblib
 
 from datos.modelos import CATEGORIAS_INCIDENCIA
+from datos.rutas import ruta_recurso
 
 
 @dataclass(frozen=True)
 class SugerenciaCategoria:
-    """Resultado de la clasificación simulada rotulada como sugerencia de ejemplo."""
+    """Resultado de la clasificación automática para revisión humana."""
 
     categoria: str
-    confianza_porcentaje: int
-    etiqueta_origen: str = "Sugerencia de ejemplo"
-    palabras_detectadas: tuple[str, ...] = ()
+    confianza_porcentaje: int | None = None
+    etiqueta_origen: str = "Sugerencia del modelo"
+    nombre_modelo: str = ""
+    disponible: bool = True
 
 
-class ClasificadorIncidenciasSimulado:
-    """Clasificador heurístico en memoria para prototipar la revisión humana en Fase 1."""
+class ClasificadorIncidenciasModelo:
+    """Carga el modelo entrenado con joblib y sugiere una categoría sin entrenar en la app."""
 
-    _REGLAS: tuple[tuple[str, tuple[str, ...]], ...] = (
-        (
-            "Electricidad",
-            (
-                "luz",
-                "lámpara",
-                "lampara",
-                "bombillo",
-                "tomacorriente",
-                "enchufe",
-                "cable",
-                "interruptor",
-                "breaker",
-                "eléctric",
-                "electric",
-                "cortocircuito",
-                "apagón",
-                "apagon",
-                "ventilador",
-                "aire acondicionado",
-            ),
-        ),
-        (
-            "Agua y plomería",
-            (
-                "agua",
-                "fuga",
-                "tubería",
-                "tuberia",
-                "lavamanos",
-                "baño",
-                "bano",
-                "poceta",
-                "inodoro",
-                "llave",
-                "grifo",
-                "tanque",
-                "bomba",
-                "desagüe",
-                "desague",
-                "plomería",
-                "plomeria",
-                "gotea",
-            ),
-        ),
-        (
-            "Mobiliario",
-            (
-                "silla",
-                "mesa",
-                "pupitre",
-                "escritorio",
-                "pizarra",
-                "estante",
-                "archivo",
-                "armario",
-                "cartelera",
-                "banco",
-                "mobiliario",
-                "pata rota",
-            ),
-        ),
-        (
-            "Infraestructura física",
-            (
-                "techo",
-                "pared",
-                "piso",
-                "puerta",
-                "ventana",
-                "vidrio",
-                "cerradura",
-                "candado",
-                "filtración",
-                "filtracion",
-                "grieta",
-                "portón",
-                "porton",
-                "cerca",
-                "escalera",
-                "reja",
-                "pintura",
-            ),
-        ),
-    )
+    def __init__(self, ruta_modelo: Path | None = None) -> None:
+        self._ruta = ruta_modelo or ruta_recurso("ia", "modelo_incidencias.joblib")
+        self._paquete: dict[str, object] | None = None
+        self._error_carga: str | None = None
+        self._cargar()
+
+    def _cargar(self) -> None:
+        if not self._ruta.exists():
+            self._error_carga = (
+                "No se encontró el modelo entrenado (ia/modelo_incidencias.joblib)."
+            )
+            return
+        try:
+            cargado = joblib.load(self._ruta)
+            if isinstance(cargado, dict) and "pipeline" in cargado:
+                self._paquete = cargado
+            else:
+                self._paquete = {"pipeline": cargado, "nombre_modelo": "Modelo entrenado"}
+        except Exception as exc:
+            self._error_carga = f"No se pudo cargar el modelo de clasificación: {exc}"
+
+    @property
+    def esta_disponible(self) -> bool:
+        """Indica si el modelo entrenado se cargó correctamente."""
+        return self._paquete is not None
+
+    @property
+    def error_carga(self) -> str | None:
+        """Devuelve el mensaje de error si el modelo no pudo cargarse."""
+        return self._error_carga
 
     def sugerir(self, descripcion: str, ubicacion: str = "") -> SugerenciaCategoria:
-        """Devuelve una categoría provisional y porcentaje de confianza simulado."""
-        texto = f"{descripcion} {ubicacion}".strip().lower()
+        """Predice una categoría a partir del texto; solo incluye probabilidad si es real."""
+        if self._paquete is None:
+            return SugerenciaCategoria(
+                categoria=CATEGORIAS_INCIDENCIA[-1],
+                confianza_porcentaje=None,
+                etiqueta_origen="Modelo no disponible",
+                nombre_modelo="",
+                disponible=False,
+            )
+
+        texto = f"{descripcion} {ubicacion}".strip()
         if not texto:
             return SugerenciaCategoria(
                 categoria=CATEGORIAS_INCIDENCIA[-1],
-                confianza_porcentaje=50,
-                palabras_detectadas=(),
+                confianza_porcentaje=None,
+                etiqueta_origen="Sugerencia del modelo",
+                nombre_modelo=str(self._paquete.get("nombre_modelo", "")),
+                disponible=True,
             )
 
-        mejor_categoria = "Otros"
-        mejores_coincidencias: list[str] = []
+        pipeline = self._paquete["pipeline"]
+        nombre_modelo = str(self._paquete.get("nombre_modelo", "Modelo entrenado"))
+        categoria = str(pipeline.predict([texto])[0])
 
-        for categoria, palabras in self._REGLAS:
-            if categoria not in CATEGORIAS_INCIDENCIA:
-                continue
-            halladas = [p for p in palabras if p in texto]
-            if len(halladas) > len(mejores_coincidencias):
-                mejor_categoria = categoria
-                mejores_coincidencias = halladas
+        confianza: int | None = None
+        if hasattr(pipeline, "predict_proba"):
+            probabilidades = pipeline.predict_proba([texto])[0]
+            confianza = round(float(max(probabilidades)) * 100)
 
-        if not mejores_coincidencias:
-            return SugerenciaCategoria(
-                categoria="Otros",
-                confianza_porcentaje=58,
-                palabras_detectadas=(),
-            )
-
-        confianza = min(95, 76 + len(mejores_coincidencias) * 6)
         return SugerenciaCategoria(
-            categoria=mejor_categoria,
+            categoria=categoria,
             confianza_porcentaje=confianza,
-            palabras_detectadas=tuple(mejores_coincidencias[:4]),
+            etiqueta_origen=f"Sugerencia ({nombre_modelo})",
+            nombre_modelo=nombre_modelo,
+            disponible=True,
         )

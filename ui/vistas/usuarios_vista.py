@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 
 from datos.modelos import ESTADOS_CUENTA, ROLES_SISTEMA, Usuario
 from datos.repositorio_base import RepositorioUsuariosBase
+from ui.componentes.campo_cedula import CampoCedula
 from ui.componentes.dialogo_base import DialogoBase
 from ui.componentes.notificacion import mostrar_toast
 from ui.componentes.tabla_base import TablaBase
@@ -48,8 +49,7 @@ class _DialogoUsuario(DialogoBase):
         self._input_nombre = QLineEdit(self)
         self._input_nombre.setPlaceholderText("Nombre y apellido")
 
-        self._input_cedula = QLineEdit(self)
-        self._input_cedula.setPlaceholderText("Ej. V-18456321")
+        self._input_cedula = CampoCedula(parent=self)
 
         self._input_correo = QLineEdit(self)
         self._input_correo.setPlaceholderText("usuario@luisacaceres.edu.ve")
@@ -84,7 +84,7 @@ class _DialogoUsuario(DialogoBase):
 
         if usuario_editar is not None:
             self._input_nombre.setText(usuario_editar.nombre)
-            self._input_cedula.setText(usuario_editar.cedula)
+            self._input_cedula.establecer_valor(usuario_editar.cedula)
             self._input_correo.setText(usuario_editar.correo)
             idx_rol = self._combo_rol.findText(usuario_editar.rol)
             if idx_rol >= 0:
@@ -333,6 +333,15 @@ class UsuariosVista(QWidget):
     def refrescar(self) -> None:
         """Recarga la lista de usuarios y estado del código único del Coordinador."""
         usuarios = self._repositorio.listar_usuarios()
+        error_bd = getattr(self._repositorio, "ultimo_error", None)
+        if error_bd:
+            self._lbl_estado_codigo.setText(error_bd)
+            if self.isVisible():
+                mostrar_toast(self.window(), error_bd, nivel="error")
+            self._usuarios_por_id = {}
+            self._tabla.establecer_registros([])
+            return
+
         self._usuarios_por_id = {u.id_usuario: u for u in usuarios}
         filas = [
             {

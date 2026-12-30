@@ -5,8 +5,19 @@ import sys
 from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtWidgets import QApplication
 
+from datos.bd import asegurar_env_plantilla
 from datos.modelos import NOMBRE_SISTEMA, Usuario
-from datos.repositorios_memoria import AlmacenMemoria, RepositorioAutenticacionMemoria
+from datos.repositorios_memoria import AlmacenMemoria
+from datos.repositorios_postgres import (
+    RepositorioAsistenciaPostgres,
+    RepositorioAutenticacionPostgres,
+    RepositorioComunicacionPostgres,
+    RepositorioEscolarPostgres,
+    RepositorioIncidenciasPostgres,
+    RepositorioPanelPostgres,
+    RepositorioReportesPostgres,
+    RepositorioUsuariosPostgres,
+)
 from datos.rutas import ruta_recurso
 from ui.vistas.login_vista import LoginVista
 from ui.vistas.ventana_principal import VentanaPrincipal
@@ -20,12 +31,20 @@ def cargar_tema(app: QApplication) -> None:
 
 
 class ControladorAplicacion:
-    """Coordina el ciclo entre inicio de sesión y ventana principal."""
+    """Coordina el ciclo entre inicio de sesión (PostgreSQL) y ventana principal."""
 
     def __init__(self, app: QApplication) -> None:
         self._app = app
+        asegurar_env_plantilla()
         self._almacen = AlmacenMemoria()
-        self._repo_auth = RepositorioAutenticacionMemoria(self._almacen)
+        self._repo_auth = RepositorioAutenticacionPostgres()
+        self._repo_usuarios = RepositorioUsuariosPostgres()
+        self._repo_escolar = RepositorioEscolarPostgres()
+        self._repo_incidencias = RepositorioIncidenciasPostgres()
+        self._repo_asistencia = RepositorioAsistenciaPostgres()
+        self._repo_comunicacion = RepositorioComunicacionPostgres()
+        self._repo_panel = RepositorioPanelPostgres(self._repo_incidencias)
+        self._repo_reportes = RepositorioReportesPostgres()
         self._login = LoginVista(self._repo_auth)
         self._principal: VentanaPrincipal | None = None
 
@@ -36,7 +55,17 @@ class ControladorAplicacion:
         self._login.show()
 
     def _abrir_ventana_principal(self, usuario: Usuario) -> None:
-        self._principal = VentanaPrincipal(usuario, almacen=self._almacen)
+        self._principal = VentanaPrincipal(
+            usuario,
+            almacen=self._almacen,
+            repositorio_usuarios=self._repo_usuarios,
+            repositorio_escolar=self._repo_escolar,
+            repositorio_incidencias=self._repo_incidencias,
+            repositorio_asistencia=self._repo_asistencia,
+            repositorio_comunicacion=self._repo_comunicacion,
+            repositorio_panel=self._repo_panel,
+            repositorio_reportes=self._repo_reportes,
+        )
         self._principal.cerrar_sesion_solicitado.connect(self._volver_a_login)
         self._login.hide()
         self._principal.show()

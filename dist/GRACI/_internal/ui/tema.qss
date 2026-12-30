@@ -605,6 +605,12 @@ QLabel#insigniaDemo {
     font-weight: 600;
 }
 
+QLabel#insigniaDemo[origen="bd"] {
+    background-color: #E6F6EC;
+    color: #0E7888;
+    border: 1px solid #BCE6CC;
+}
+
 /* ---------- Notificacion flotante (Toast) ---------- */
 QFrame#notificacionToast {
     background-color: #141922;

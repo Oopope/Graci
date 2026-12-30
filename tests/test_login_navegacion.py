@@ -2,11 +2,13 @@
 
 from PyQt6.QtWidgets import QLineEdit
 
+from datos.bd import PLANTILLA_ENV, asegurar_env_plantilla
 from datos.repositorios_memoria import (
     AlmacenMemoria,
     RepositorioAutenticacionMemoria,
     RepositorioUsuariosMemoria,
 )
+from datos.repositorios_postgres import RepositorioAutenticacionPostgres
 from datos.rutas import RUTA_RAIZ_DESARROLLO, ruta_datos_usuario, ruta_recurso
 from ui.vistas.login_vista import LoginVista
 from ui.vistas.ventana_principal import VentanaPrincipal
@@ -172,3 +174,46 @@ def test_permisos_menu_por_rol_y_rutas_empaquetado(qtbot) -> None:
         ventana._alternar_menu()
         assert ventana.barra_lateral.esta_expandido
         ventana.close()
+
+
+def test_primer_coordinador_env_y_error_postgres(monkeypatch, tmp_path, qtbot) -> None:
+    # 1. Plantilla .env sin sobrescribir si ya existe
+    env_ficticio = tmp_path / ".env"
+    monkeypatch.setattr("datos.bd.ruta_archivo_env", lambda: env_ficticio)
+    creado = asegurar_env_plantilla()
+    assert creado == env_ficticio
+    assert env_ficticio.read_text(encoding="utf-8") == PLANTILLA_ENV
+    env_ficticio.write_text("DB_PASSWORD=mi_clave_local\n", encoding="utf-8")
+    asegurar_env_plantilla()
+    assert env_ficticio.read_text(encoding="utf-8") == "DB_PASSWORD=mi_clave_local\n"
+
+    # 2. Creación del primer Coordinador cuando no hay usuarios
+    almacen = AlmacenMemoria()
+    almacen.usuarios.clear()
+    almacen.hashes_clave.clear()
+    almacen.hashes_codigos_coord.clear()
+    repo_mem = RepositorioAutenticacionMemoria(almacen)
+    login = LoginVista(repo_mem)
+    qtbot.addWidget(login)
+    assert login._stack_acceso.currentIndex() == 1
+
+    coord, codigo, err = repo_mem.crear_primer_coordinador(
+        "V-14258963",
+        "Carmen Mendoza",
+        "coordinador@luisacaceres.edu.ve",
+        "Coordinación Académica",
+        "CoordSegura2026",
+        "CoordSegura2026",
+    )
+    assert err is None and coord is not None and codigo is not None
+    assert repo_mem.hay_usuarios() == (True, None)
+
+    # 3. Mensaje claro si PostgreSQL no conecta
+    monkeypatch.setenv("DB_PORT", "59999")
+    monkeypatch.setenv("DB_PASSWORD", "x")
+    env_vacio = tmp_path / "vacio.env"
+    env_vacio.write_text("", encoding="utf-8")
+    monkeypatch.setattr("datos.bd.ruta_archivo_env", lambda: env_vacio)
+    repo_pg = RepositorioAutenticacionPostgres()
+    hay, err_pg = repo_pg.hay_usuarios()
+    assert hay is True and err_pg is not None and "PostgreSQL" in err_pg

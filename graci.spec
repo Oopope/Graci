@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_data_files
 datas = [
     ("ui/tema.qss", "ui"),
     ("assets", "assets"),
+    ("ia/modelo_incidencias.joblib", "ia"),
 ]
 datas += collect_data_files("qtawesome")
 
@@ -18,6 +19,7 @@ a = Analysis(
         "bcrypt",
         "qtawesome",
         "PyQt6.QtCharts",
+        "reportlab",
     ],
     hookspath=[],
     hooksconfig={},
